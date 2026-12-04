@@ -1,0 +1,269 @@
+// Testes de segurança no nível do banco.
+// Simula exatamente o que o PostgREST (API do Supabase) faz em cada requisição:
+// conecta como "authenticator", troca para o papel do JWT (anon / authenticated /
+// service_role) e define request.jwt.claims.
+//
+// Executar:  node --test test/db-security.test.mjs
+// Requer um Postgres local preparado por  test/reset-db.sh
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import pg from "pg";
+
+const DB = process.env.TEST_DB ?? "qse";
+const superPool = new pg.Pool({ host: "127.0.0.1", user: "postgres", password: "postgres", database: DB });
+const apiPool = new pg.Pool({ host: "127.0.0.1", user: "authenticator", password: "authenticator", database: DB });
+
+const HOST = "11111111-1111-1111-1111-111111111111";
+const OTHER_USER = "22222222-2222-2222-2222-222222222222"; // logado, mas não é host
+
+/** Executa SQL como um papel da API, dentro de uma transação (como o PostgREST). */
+async function as(role, sub, sql, params = []) {
+  const c = await apiPool.connect();
+  try {
+    await c.query("begin");
+    await c.query(`set local role ${role}`);
+    await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(sub ? { sub, role } : { role })]);
+    const r = await c.query(sql, params);
+    await c.query("commit");
+    return r;
+  } catch (e) {
+    await c.query("rollback").catch(() => {});
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+const host = (sql, p) => as("authenticated", HOST, sql, p);
+const server = (sql, p) => as("service_role", null, sql, p);
+const one = async (pr) => Object.values((await pr).rows[0])[0];
+
+const TABLES = ["hosts", "categories", "characters", "rooms", "room_categories", "room_excluded_characters", "participants", "assignments"];
+
+let roomId;
+const people = {}; // nome -> { id, token, secret }
+
+before(async () => {
+  await superPool.query("insert into auth.users(id,email) values ($1,'host@x'),($2,'outro@x') on conflict do nothing", [HOST, OTHER_USER]);
+  await superPool.query("insert into public.hosts(user_id) values ($1) on conflict do nothing", [HOST]);
+});
+after(async () => { await superPool.end(); await apiPool.end(); });
+
+test("anon não lê nem escreve nenhuma tabela", async () => {
+  for (const t of TABLES) {
+    await assert.rejects(as("anon", null, `select * from public.${t}`), /permission denied/, t);
+    await assert.rejects(as("anon", null, `delete from public.${t}`), /permission denied/, t);
+  }
+});
+
+test("usuário logado (host ou não) não lê nenhuma tabela diretamente", async () => {
+  for (const sub of [HOST, OTHER_USER]) {
+    for (const t of TABLES) {
+      await assert.rejects(as("authenticated", sub, `select * from public.${t}`), /permission denied/, t);
+    }
+  }
+});
+
+test("anon/authenticated não executam funções do participante nem do servidor", async () => {
+  for (const [role, sub] of [["anon", null], ["authenticated", HOST], ["authenticated", OTHER_USER]]) {
+    await assert.rejects(as(role, sub, "select public.player_view(gen_random_uuid(), 'x')"), /permission denied/);
+    await assert.rejects(as(role, sub, "select public.player_claim('x')"), /permission denied/);
+    await assert.rejects(as(role, sub, "select public.player_preview('x')"), /permission denied/);
+    await assert.rejects(as(role, sub, "select public.srv_category_context(gen_random_uuid())"), /permission denied/);
+    await assert.rejects(as(role, sub, "select public.srv_import_ai(gen_random_uuid(), '{}', false)"), /permission denied/);
+    await assert.rejects(as(role, sub, "select public.import_characters_internal(gen_random_uuid(), '{}', 'ai', false)"), /permission denied/);
+    await assert.rejects(as(role, sub, "select public.new_link_for(gen_random_uuid())"), /permission denied/);
+  }
+});
+
+test("anon não executa funções administrativas; logado sem ser host é barrado", async () => {
+  await assert.rejects(as("anon", null, "select public.admin_list_categories()"), /permission denied/);
+  await assert.rejects(as("authenticated", OTHER_USER, "select public.admin_list_categories()"), /restrito ao host/);
+  await assert.rejects(as("authenticated", OTHER_USER, "select public.admin_create_room('x','all',null,5)"), /restrito ao host/);
+});
+
+test("biblioteca: personagens do modo surpresa nunca aparecem por nome para o host", async () => {
+  const res = await one(host("select public.admin_list_characters(null, null, 500, 0, false)"));
+  const hiddenNames = (await superPool.query("select name from characters where hidden")).rows.map((r) => r.name);
+  assert.ok(hiddenNames.length > 100);
+  const json = JSON.stringify(res);
+  for (const n of hiddenNames) assert.ok(!json.includes(JSON.stringify(n)), `vazou ${n}`);
+  assert.equal(res.hidden_count, hiddenNames.length);
+});
+
+test("importação em lote impede duplicidades (acentos/maiúsculas/espaços)", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Teste Import', true, null))->>'id'"));
+  const r1 = await one(host("select public.admin_import_characters($1, $2)", [cat, ["Pelé", "pele", "  PELÉ ", "Zico", "", "Zico"]]));
+  assert.deepEqual({ ins: r1.inserted, dup: r1.duplicates, inv: r1.invalid }, { ins: 2, dup: 3, inv: 1 });
+  const r2 = await one(host("select public.admin_import_characters($1, $2)", [cat, ["ZICO", "Romário"]]));
+  assert.equal(r2.inserted, 1);
+  await assert.rejects(host("select public.admin_save_character(null, $1, 'romario', true)", [cat]), /já existe/);
+  await assert.rejects(host("select public.admin_save_category(null, 'teste import', true, null)"), /Já existe/);
+});
+
+test("sala + sorteio: o host não vê identidades em nenhuma resposta administrativa", async () => {
+  roomId = await one(host("select (public.admin_create_room('Festa', 'all', null, 10))->>'id'"));
+  for (const name of ["Host", "Ana", "Bruno", "Carla"]) {
+    const r = await one(host("select public.admin_add_participant($1, $2)", [roomId, name]));
+    assert.match(r.link_token, /^[A-Za-z0-9_-]{43}$/); // 256 bits
+    people[name] = { id: r.id, token: r.link_token };
+  }
+  await assert.rejects(host("select public.admin_add_participant($1, 'ana')", [roomId]), /Já existe/);
+
+  const draw = await one(host("select public.admin_start_draw($1)", [roomId]));
+  assert.equal(draw.assigned, 4);
+  assert.equal(Object.keys(draw).sort().join(), "assigned,pool"); // só contagens
+
+  const assigned = (await superPool.query(
+    "select p.name pname, c.name cname from assignments a join participants p on p.id=a.participant_id join characters c on c.id=a.character_id where a.room_id=$1", [roomId])).rows;
+  assert.equal(assigned.length, 4);
+  assert.equal(new Set(assigned.map((a) => a.cname)).size, 4, "personagens repetidos");
+
+  const adminResponses = JSON.stringify([
+    await one(host("select public.admin_get_room($1)", [roomId])),
+    await one(host("select public.admin_list_rooms()")),
+    draw,
+  ]);
+  for (const a of assigned) assert.ok(!adminResponses.includes(a.cname), `admin vazou ${a.cname}`);
+
+  // sorteio não pode ser refeito nem alterado sem reinício
+  await assert.rejects(host("select public.admin_start_draw($1)", [roomId]), /já foi realizado/);
+  await assert.rejects(host("select public.admin_add_participant($1, 'Davi')", [roomId]), /antes do sorteio/);
+  await assert.rejects(host("select public.admin_update_room($1,'x','all',null,10)", [roomId]), /antes do sorteio/);
+});
+
+test("link de uso único: vincula ao primeiro dispositivo", async () => {
+  for (const [name, p] of Object.entries(people)) {
+    const prev = await one(server("select public.player_preview($1)", [p.token]));
+    assert.equal(prev.name, name);
+    const c = await one(server("select public.player_claim($1)", [p.token]));
+    assert.equal(c.participant_id, p.id);
+    p.secret = c.session_secret;
+    // segundo dispositivo com o mesmo link é recusado
+    await assert.rejects(server("select public.player_claim($1)", [p.token]), /já utilizado/);
+  }
+  // depois de usado, o token some da visão do host
+  const room = await one(host("select public.admin_get_room($1)", [roomId]));
+  assert.ok(room.participants.every((p) => p.link_token === null && p.claimed));
+});
+
+test("player_view: vê os outros, NUNCA a si mesmo", async () => {
+  const assigned = Object.fromEntries((await superPool.query(
+    "select a.participant_id, c.name from assignments a join characters c on c.id=a.character_id where a.room_id=$1", [roomId])).rows
+    .map((r) => [r.participant_id, r.name]));
+
+  for (const [name, p] of Object.entries(people)) {
+    const v = await one(server("select public.player_view($1, $2)", [p.id, p.secret]));
+    const raw = JSON.stringify(v);
+    assert.equal(v.me.name, name);
+    assert.deepEqual(Object.keys(v.me).sort(), ["id", "name"]);
+    assert.equal(v.others.length, 3);
+    assert.ok(!v.others.some((o) => o.id === p.id));
+    assert.ok(!raw.includes(assigned[p.id]), `${name} viu a própria identidade!`);
+    for (const o of v.others) assert.equal(o.character, assigned[o.id]);
+  }
+});
+
+test("manipulação: trocar o id, usar segredo de outro, token antigo, segredo vazio", async () => {
+  const { Ana, Bruno, Host } = people;
+  await assert.rejects(server("select public.player_view($1, $2)", [Bruno.id, Ana.secret]), /Sessão inválida/);
+  await assert.rejects(server("select public.player_view($1, $2)", [Ana.id, Ana.token]), /Sessão inválida/);
+  await assert.rejects(server("select public.player_view($1, $2)", [Ana.id, ""]), /Sessão inválida/);
+  await assert.rejects(server("select public.player_view($1, $2)", [Ana.id, null]), /Sessão inválida/);
+  await assert.rejects(server("select public.player_view($1, $2)", [Ana.id, "' or 1=1 --aaaaaaaaaaaaaaaaaaaaa"]), /Sessão inválida/);
+  // o host (logado) também não consegue usar as funções do participante
+  await assert.rejects(host("select public.player_view($1, $2)", [Host.id, Host.secret]), /permission denied/);
+});
+
+test("revogar e regenerar link derruba a sessão antiga", async () => {
+  const { Carla } = people;
+  const r = await one(host("select public.admin_regenerate_link($1)", [Carla.id]));
+  await assert.rejects(server("select public.player_view($1, $2)", [Carla.id, Carla.secret]), /Sessão inválida/);
+  await assert.rejects(server("select public.player_claim($1)", [Carla.token]), /inválido/);
+  const c = await one(server("select public.player_claim($1)", [r.link_token]));
+  Carla.secret = c.session_secret;
+  await one(server("select public.player_view($1, $2)", [Carla.id, Carla.secret]));
+
+  await host("select public.admin_revoke_link($1)", [Carla.id]);
+  await assert.rejects(server("select public.player_view($1, $2)", [Carla.id, Carla.secret]), /Sessão inválida/);
+  assert.equal(await one(server("select public.player_preview($1)", [r.link_token])), null);
+});
+
+test("outro host não administra a sala alheia", async () => {
+  await superPool.query("insert into public.hosts(user_id) values ($1) on conflict do nothing", [OTHER_USER]);
+  try {
+    await assert.rejects(as("authenticated", OTHER_USER, "select public.admin_get_room($1)", [roomId]), /não encontrada/);
+    await assert.rejects(as("authenticated", OTHER_USER, "select public.admin_restart_room($1)", [roomId]), /não encontrada/);
+    await assert.rejects(as("authenticated", OTHER_USER, "select public.admin_regenerate_link($1)", [people.Ana.id]), /não encontrad/);
+  } finally {
+    await superPool.query("delete from public.hosts where user_id = $1", [OTHER_USER]);
+  }
+});
+
+test("regras do sorteio: insuficientes, desativados, excluídos, categorias e modo aleatório", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Mini', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["A1", "A2", "A3", "A4"]]);
+  const chars = (await one(host("select public.admin_list_characters($1, null, 50, 0, false)", [cat]))).items;
+  const id = (n) => chars.find((c) => c.name === n).id;
+
+  const room = await one(host("select (public.admin_create_room('Mini', 'selected', $1, 10))->>'id'", [[cat]]));
+  for (const n of ["P1", "P2", "P3"]) await host("select public.admin_add_participant($1, $2)", [room, n]);
+
+  await host("select public.admin_set_characters_active($1, false)", [[id("A1")]]);
+  await host("select public.admin_exclude_character($1, $2, true)", [room, id("A2")]);
+  await assert.rejects(host("select public.admin_start_draw($1)", [room]), /insuficientes: 2 disponíveis para 3/);
+
+  await host("select public.admin_exclude_character($1, $2, false)", [room, id("A2")]);
+  await host("select public.admin_start_draw($1)", [room]);
+  const used = (await superPool.query("select c.name from assignments a join characters c on c.id=a.character_id where a.room_id=$1", [room])).rows.map((r) => r.name).sort();
+  assert.deepEqual(used, ["A2", "A3", "A4"]);
+
+  // reinício autorizado
+  await host("select public.admin_restart_room($1)", [room]);
+  assert.equal((await superPool.query("select count(*)::int n from assignments where room_id=$1", [room])).rows[0].n, 0);
+
+  // categoria desativada não entra
+  await host("select public.admin_save_category($1, 'Mini', false, null)", [cat]);
+  await assert.rejects(host("select public.admin_start_draw($1)", [room]), /insuficientes: 0/);
+  await host("select public.admin_save_category($1, 'Mini', true, null)", [cat]);
+
+  // modo aleatório: todos os personagens vêm de UMA categoria
+  await host("select public.admin_update_room($1, 'Mini', 'random', null, 10)", [room]);
+  await host("select public.admin_start_draw($1)", [room]);
+  const cats = (await superPool.query("select distinct ch.category_id from assignments a join characters ch on ch.id=a.character_id where a.room_id=$1", [room])).rows;
+  assert.equal(cats.length, 1);
+  const r = await one(host("select public.admin_get_room($1)", [room]));
+  assert.ok(r.room.drawn_category);
+
+  // modo todas: inclui categorias criadas depois
+  await host("select public.admin_restart_room($1)", [room]);
+  await host("select public.admin_update_room($1, 'Mini', 'all', null, 10)", [room]);
+  const before = (await one(host("select public.admin_get_room($1)", [room]))).pool.pool;
+  const nc = await one(host("select (public.admin_save_category(null, 'Nova Depois', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [nc, ["Nome Inédito XYZ"]]);
+  const after = (await one(host("select public.admin_get_room($1)", [room]))).pool.pool;
+  assert.equal(after, before + 1);
+});
+
+test("mesmo nome em duas categorias não sai duas vezes na mesma partida", async () => {
+  const c1 = await one(host("select (public.admin_save_category(null, 'Dup1', true, null))->>'id'"));
+  const c2 = await one(host("select (public.admin_save_category(null, 'Dup2', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [c1, ["Gêmeo", "Único1"]]);
+  await host("select public.admin_import_characters($1, $2)", [c2, ["gemeo"]]);
+  const room = await one(host("select (public.admin_create_room('Dup', 'selected', $1, 10))->>'id'", [[c1, c2]]));
+  for (const n of ["X", "Y", "Z"]) await host("select public.admin_add_participant($1, $2)", [room, n]);
+  await assert.rejects(host("select public.admin_start_draw($1)", [room]), /2 disponíveis para 3/);
+});
+
+test("ações em massa nos ocultos não revelam nomes", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Oculta', true, null))->>'id'"));
+  const r = await one(server("select public.srv_import_ai($1, $2, true)", [cat, ["Segredo Um", "Segredo Dois", "segredo um"]]));
+  assert.equal(r.inserted, 2);
+  const list = await one(host("select public.admin_list_characters($1, null, 50, 0, false)", [cat]));
+  assert.equal(list.items.length, 0);
+  assert.equal(list.hidden_count, 2);
+  assert.equal(await one(host("select public.admin_hidden_action($1, 'deactivate')", [cat])), 2);
+  // host não consegue editar/excluir oculto individualmente (mesmo adivinhando o id)
+  const hid = (await superPool.query("select id from characters where category_id=$1 limit 1", [cat])).rows[0].id;
+  await assert.rejects(host("select public.admin_save_character($1, null, 'x', true)", [hid]), /não encontrado/);
+  await assert.rejects(host("select public.admin_exclude_character($1, $2, true)", [roomId, hid]), /antes do sorteio/);
+});

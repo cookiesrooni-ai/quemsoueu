@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Recria o banco local de testes (Postgres 16 local) emulando o Supabase.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+DB="${TEST_DB:-qse}"
+export PGPASSWORD=postgres
+psql -q -h 127.0.0.1 -U postgres -d postgres -c "drop database if exists $DB with (force)" -c "create database $DB"
+psql -q -h 127.0.0.1 -U postgres -d "$DB" -v ON_ERROR_STOP=1 \
+  -f test/supabase-emulation.sql \
+  -f supabase/migrations/20261204000001_schema.sql \
+  -f supabase/seed.sql 2>&1 | grep -v NOTICE || true
+echo "banco $DB pronto"

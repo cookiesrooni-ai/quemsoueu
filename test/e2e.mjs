@@ -1,0 +1,305 @@
+// Teste de ponta a ponta + ataques de manipulação de requisições.
+// Sobe: Postgres local (já instalado) + emulador da API Supabase + `next start`.
+// Uso:  npm run build && node test/e2e.mjs
+import { spawn, execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import pg from "pg";
+import { createRequire } from "node:module";
+const { chromium } = createRequire(import.meta.url)("playwright"); // Playwright instalado globalmente
+import { startFakeAnthropic, generated as aiGenerated } from "./fake-anthropic.mjs";
+import { startFakeSupabase, ANON_KEY, SERVICE_KEY, signJwt } from "./fake-supabase.mjs";
+
+const APP = "http://127.0.0.1:3100";
+const SUPA = "http://127.0.0.1:54321";
+const SHOTS = process.env.SHOTS_DIR ?? "test-results";
+fs.mkdirSync(SHOTS, { recursive: true });
+const HOST_ID = "11111111-1111-1111-1111-111111111111";
+
+const log = (...a) => console.log("•", ...a);
+// nome aparece como valor (texto de elemento ou string JSON/RSC)? Evita falsos positivos de nomes curtos.
+const esc = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const contains = (text, name) => new RegExp(`(>\\s*${esc(name)}\\s*<)|("${esc(name)}")|(\\\\"${esc(name)}\\\\")`).test(text);
+let passed = 0;
+async function check(name, fn) { await fn(); passed++; console.log(`  ✓ ${name}`); }
+
+execFileSync("bash", ["test/reset-db.sh"], { stdio: "inherit" });
+const db = new pg.Pool({ host: "127.0.0.1", user: "postgres", password: "postgres", database: process.env.TEST_DB ?? "qse" });
+await db.query("insert into auth.users(id,email) values ($1,'host@teste.com') on conflict do nothing", [HOST_ID]);
+await db.query("insert into public.hosts(user_id) values ($1)", [HOST_ID]);
+
+const fake = await startFakeSupabase();
+const fakeAi = await startFakeAnthropic(54322);
+const next = spawn("npx", ["next", "start", "-p", "3100", "-H", "127.0.0.1"], {
+  env: { ...process.env, SUPABASE_URL: SUPA, SUPABASE_ANON_KEY: ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, NEXT_TELEMETRY_DISABLED: "1",
+    ANTHROPIC_API_KEY: "sk-ant-fake", ANTHROPIC_BASE_URL: "http://127.0.0.1:54322" },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let nextLog = "";
+next.stdout.on("data", (d) => (nextLog += d));
+next.stderr.on("data", (d) => (nextLog += d));
+for (let i = 0; i < 60; i++) {
+  try { if ((await fetch(APP)).ok) break; } catch {}
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+const browser = await chromium.launch();
+const cleanup = async () => { await browser.close(); next.kill(); fake.close(); fakeAi.close(); await db.end(); };
+
+/** contexto que grava TODAS as respostas recebidas pelo navegador */
+async function recordingContext(opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, ...opts });
+  const bodies = [];
+  // documentos, fetch/XHR e payloads RSC (bundles JS/CSS são estáticos e não contêm dados do banco)
+  ctx.on("response", async (r) => {
+    if (!["document", "fetch", "xhr"].includes(r.request().resourceType())) return;
+    try { bodies.push(await r.text()); } catch {}
+  });
+  return { ctx, bodies, all: () => bodies.join("\n") };
+}
+
+try {
+  // ------------------------------------------------------------------ host
+  const H = await recordingContext({ viewport: { width: 1280, height: 900 } });
+  await H.ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: APP });
+  const hp = await H.ctx.newPage();
+  hp.on("dialog", (d) => d.accept());
+
+  await check("página inicial sem login não mostra a biblioteca", async () => {
+    await hp.goto(APP);
+    await hp.screenshot({ path: `${SHOTS}/01-inicio.png` });
+    assert.equal(await hp.getByRole("link", { name: "Biblioteca" }).count(), 0);
+    await hp.goto(`${APP}/admin/library`);
+    assert.match(hp.url(), /\/login/);
+  });
+
+  await check("usuário que não é host é barrado", async () => {
+    const c = await browser.newContext();
+    const p = await c.newPage();
+    await p.goto(`${APP}/login`);
+    await p.fill("input[name=email]", "intruso@teste.com");
+    await p.fill("input[name=password]", "senha-intruso");
+    await p.click("button:has-text('Entrar')");
+    await p.waitForURL(/login/);
+    await p.getByText("não está cadastrada como host").waitFor();
+    await c.close();
+  });
+
+  await check("host faz login", async () => {
+    await hp.goto(`${APP}/login`);
+    await hp.fill("input[name=email]", "host@teste.com");
+    await hp.fill("input[name=password]", "senha-do-host");
+    await hp.click("button:has-text('Entrar')");
+    await hp.waitForURL(`${APP}/admin`);
+  });
+
+  await check("biblioteca abre e esconde nomes do modo surpresa", async () => {
+    await hp.goto(`${APP}/admin/library`);
+    await hp.getByText("personagens surpresa").first().waitFor();
+    await hp.screenshot({ path: `${SHOTS}/02-biblioteca.png`, fullPage: false });
+    // cadastro manual + importação + busca
+    await hp.getByRole("button", { name: "+ Nova" }).click();
+    await hp.locator("form.box input").first().fill("Amigos");
+    await hp.getByRole("button", { name: "Salvar" }).click();
+    await hp.getByText("Categoria salva").waitFor();
+    await hp.getByRole("button", { name: "Importar lista" }).click();
+    await hp.fill("textarea", "Tio Zé\ntio ze\nVó Maria\nPrimo Léo");
+    await hp.getByRole("button", { name: "Importar", exact: true }).click();
+    await hp.getByText("3 adicionados · 1 duplicados").waitFor();
+    await hp.getByRole("button", { name: "Personagens", exact: true }).click();
+    await hp.getByText("Vó Maria").waitFor();
+    await hp.screenshot({ path: `${SHOTS}/03-biblioteca-categoria.png` });
+  });
+
+  const hidden = (await db.query("select name from characters where hidden")).rows.map((r) => r.name);
+  await check("nenhum nome surpresa chegou ao navegador do host", async () => {
+    const all = H.all();
+    const leaked = hidden.filter((n) => contains(all, n));
+    assert.deepEqual(leaked, []);
+  });
+
+  await check("IA modo SURPRESA: 50 nomes salvos sem chegar ao navegador", async () => {
+    await hp.getByRole("button", { name: /Gerar com IA/ }).click();
+    await hp.locator(".ai .segmented label", { hasText: /^50$/ }).click();
+    await hp.getByRole("button", { name: "Gerar 50 personagens" }).click();
+    await hp.getByText("50 personagens surpresa adicionados").waitFor({ timeout: 20000 });
+    await hp.screenshot({ path: `${SHOTS}/03b-ia-surpresa.png` });
+    const seen = H.all() + (await hp.content());
+    const leaked = aiGenerated.filter((n) => contains(seen, n));
+    assert.deepEqual(leaked, []);
+    const r = await db.query("select count(*)::int n from characters where source='ai' and hidden");
+    assert.equal(r.rows[0].n, 50);
+  });
+  await check("IA modo REVISÃO: lista editável, remove 1 e aprova", async () => {
+    await hp.locator("label.mode-card", { hasText: "Revisão" }).click();
+    await hp.getByRole("button", { name: "Gerar 50 personagens" }).click();
+    await hp.getByText("Revise e aprove abaixo").waitFor({ timeout: 20000 });
+    assert.equal(await hp.locator(".review-list li").count(), 50);
+    assert.equal(await hp.locator(".review-list li", { hasText: /^Tio Zé/ }).count(), 0); // duplicado descartado no servidor
+    await hp.locator(".review-list li").first().getByRole("button").click();
+    await hp.screenshot({ path: `${SHOTS}/03c-ia-revisao.png` });
+    await hp.getByRole("button", { name: "Aprovar e salvar" }).click();
+    await hp.getByText("49 personagens adicionados").waitFor();
+    const r = await db.query("select count(*)::int n from characters where source='ai' and not hidden");
+    assert.equal(r.rows[0].n, 49);
+  });
+
+  // ------------------------------------------------------------------ sala
+  let roomUrl;
+  await check("host cria sala e adiciona participantes (inclusive ele mesmo)", async () => {
+    await hp.goto(`${APP}/admin`);
+    await hp.fill("input[name=name]", "Festa de Teste");
+    await hp.click("button:has-text('Criar sala')");
+    await hp.waitForURL(/\/admin\/rooms\//);
+    roomUrl = hp.url();
+    for (const n of ["Host", "Ana", "Bruno"]) {
+      await hp.fill("input[placeholder='Nome do participante']", n);
+      await hp.click("button:has-text('Adicionar')");
+      await hp.locator(".people strong", { hasText: n }).waitFor();
+    }
+  });
+
+  const links = {};
+  for (const [i, n] of ["Host", "Ana", "Bruno"].entries()) {
+    await hp.locator(".people li").nth(i).getByRole("button", { name: "Copiar link" }).click();
+    links[n] = await hp.evaluate(() => navigator.clipboard.readText());
+  }
+  await check("links individuais com token aleatório de 256 bits", async () => {
+    for (const l of Object.values(links)) assert.match(l, /\/j\/[A-Za-z0-9_-]{43}$/);
+  });
+  await hp.screenshot({ path: `${SHOTS}/04-sala-lobby.png` });
+
+  // ------------------------------------------------------------------ jogadores
+  const players = {};
+  for (const n of ["Host", "Ana", "Bruno"]) {
+    const R = await recordingContext();
+    const p = await R.ctx.newPage();
+    await p.goto(links[n]);
+    if (n === "Ana") await p.screenshot({ path: `${SHOTS}/05-convite.png` });
+    await p.click("button:has-text('Entrar no jogo')");
+    await p.waitForURL(/\/play\//);
+    players[n] = { ...R, page: p, id: p.url().split("/play/")[1] };
+  }
+  await check("jogador vê lobby aguardando sorteio", async () => {
+    await players.Ana.page.getByText("aguardando sorteio").first().waitFor();
+  });
+
+  await check("link já usado não abre em outro aparelho", async () => {
+    const c = await browser.newContext();
+    const p = await c.newPage();
+    await p.goto(links.Ana);
+    await p.getByText("Link já utilizado").waitFor();
+    await c.close();
+  });
+
+  await check("host inicia o sorteio", async () => {
+    await hp.goto(roomUrl);
+    await hp.getByRole("button", { name: /Iniciar sorteio/ }).click();
+    await hp.getByText("Sorteio realizado").waitFor();
+    await hp.screenshot({ path: `${SHOTS}/06-sala-em-andamento.png` });
+  });
+
+  const assigned = Object.fromEntries((await db.query(
+    "select a.participant_id, c.name from assignments a join characters c on c.id=a.character_id")).rows.map((r) => [r.participant_id, r.name]));
+  log("sorteio:", Object.entries(players).map(([n, p]) => `${n}=${assigned[p.id]}`).join(", "));
+
+  for (const [n, P] of Object.entries(players)) {
+    await check(`${n} vê os outros e NÃO recebe a própria identidade (HTML, RSC, respostas)`, async () => {
+      await P.page.getByRole("button", { name: /Atualizar/ }).click();
+      const others = Object.entries(players).filter(([m]) => m !== n);
+      for (const [, o] of others) await P.page.getByText(assigned[o.id], { exact: true }).waitFor();
+      await P.page.reload();
+      const html = await P.page.content();
+      for (const [, o] of others) assert.ok(contains(html, assigned[o.id]));
+      // controle positivo: o gravador captura de fato os personagens dos outros
+      for (const [, o] of others) assert.ok(contains(P.all(), assigned[o.id]), "gravador não capturou respostas");
+      const mine = assigned[P.id];
+      assert.ok(!contains(html, mine), `HTML contém ${mine}`);
+      assert.ok(!contains(P.all(), mine), `alguma resposta HTTP continha ${mine}`);
+      const storage = await P.page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + document.cookie);
+      assert.ok(!storage.includes(mine));
+    });
+  }
+  await players.Ana.page.screenshot({ path: `${SHOTS}/07-jogador.png`, fullPage: true });
+
+  await check("o host (logado no painel) não recebeu nenhuma identidade", async () => {
+    await hp.goto(roomUrl);
+    await hp.waitForTimeout(500);
+    const all = H.all() + (await hp.content());
+    for (const name of Object.values(assigned)) assert.ok(!contains(all, name), `painel vazou ${name}`);
+  });
+
+  // ------------------------------------------------------------------ ataques
+  const anaCookie = (await players.Ana.ctx.cookies()).find((c) => c.name.startsWith("qse_"));
+  await check("ataque: cookie da Ana renomeado para o id do Host → negado", async () => {
+    const r = await fetch(`${APP}/play/${players.Host.id}`, { headers: { cookie: `qse_${players.Host.id}=${anaCookie.value}` } });
+    const t = await r.text();
+    assert.match(t, /Acesso não encontrado/);
+    assert.ok(!contains(t, assigned[players.Host.id]));
+  });
+  await check("ataque: token do link (já usado) como segredo de sessão → negado", async () => {
+    const token = links.Host.split("/j/")[1];
+    const t = await (await fetch(`${APP}/play/${players.Host.id}`, { headers: { cookie: `qse_${players.Host.id}=${token}` } })).text();
+    assert.match(t, /Acesso não encontrado/);
+  });
+  await check("ataque: id de participante malformado / injeção → negado", async () => {
+    for (const id of ["' or 1=1 --", "../admin", "00000000-0000-0000-0000-000000000000"]) {
+      const t = await (await fetch(`${APP}/play/${encodeURIComponent(id)}`, { headers: { cookie: `qse_${id}=x` } })).text();
+      assert.match(t, /Acesso não encontrado/);
+    }
+  });
+  await check("ataque: API Supabase com a chave anon (pública) → tabelas e RPCs negadas", async () => {
+    const h = { apikey: ANON_KEY, authorization: `Bearer ${ANON_KEY}`, "content-type": "application/json" };
+    for (const t of ["assignments", "participants", "characters", "rooms"]) {
+      const r = await fetch(`${SUPA}/rest/v1/${t}`, { headers: h });
+      assert.equal(r.status, 401, t);
+    }
+    const r = await fetch(`${SUPA}/rest/v1/rpc/player_view`, { method: "POST", headers: h,
+      body: JSON.stringify({ p_participant: players.Ana.id, p_secret: anaCookie.value }) });
+    assert.equal(r.status, 401);
+  });
+  await check("ataque: host usa o próprio JWT na API Supabase → não lê atribuições nem player_view", async () => {
+    const jwt = signJwt({ sub: HOST_ID, role: "authenticated", exp: Math.floor(Date.now() / 1000) + 600 });
+    const h = { apikey: ANON_KEY, authorization: `Bearer ${jwt}`, "content-type": "application/json" };
+    assert.equal((await fetch(`${SUPA}/rest/v1/assignments`, { headers: h })).status, 401);
+    const hostCookie = (await players.Host.ctx.cookies()).find((c) => c.name.startsWith("qse_"));
+    const r = await fetch(`${SUPA}/rest/v1/rpc/player_view`, { method: "POST", headers: h,
+      body: JSON.stringify({ p_participant: players.Host.id, p_secret: hostCookie.value }) });
+    assert.equal(r.status, 403);
+    const room = await (await fetch(`${SUPA}/rest/v1/rpc/admin_get_room`, { method: "POST", headers: h,
+      body: JSON.stringify({ p_room: roomUrl.split("/rooms/")[1] }) })).json();
+    for (const name of Object.values(assigned)) assert.ok(!contains(JSON.stringify(room), name));
+  });
+  await check("ataque: rota de IA sem login → 403", async () => {
+    const r = await fetch(`${APP}/api/admin/ai`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "save", categoryId: "00000000-0000-0000-0000-000000000000", names: ["x"] }) });
+    assert.equal(r.status, 403);
+  });
+
+  // ------------------------------------------------------------------ ciclo
+  await check("regenerar link derruba o aparelho antigo", async () => {
+    await hp.goto(roomUrl);
+    await hp.locator(".people li", { hasText: "Bruno" }).getByRole("button", { name: "Novo link" }).click();
+    await hp.getByText("Novo link gerado").waitFor();
+    await players.Bruno.page.reload();
+    await players.Bruno.page.getByText("Acesso não encontrado").waitFor();
+  });
+  await check("reiniciar e sortear de novo", async () => {
+    await hp.getByRole("button", { name: /Reiniciar/ }).click();
+    await hp.getByText("Partida reiniciada").waitFor();
+    await hp.getByRole("button", { name: /Iniciar sorteio/ }).click();
+    await hp.getByText("Sorteio realizado").waitFor();
+    await hp.getByRole("button", { name: "Encerrar partida" }).click();
+    await hp.getByText("Partida encerrada.").waitFor();
+  });
+
+  console.log(`\n${passed} verificações passaram.`);
+} catch (e) {
+  console.error("\nFALHOU:", e);
+  for (const c of browser.contexts()) for (const [i, pg2] of c.pages().entries()) await pg2.screenshot({ path: `${SHOTS}/falha-${i}.png` }).catch(() => {});
+  console.error(nextLog.split("\n").slice(-30).join("\n"));
+  process.exitCode = 1;
+} finally {
+  await cleanup().catch(() => {});
+  process.exit(process.exitCode ?? 0);
+}
