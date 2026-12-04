@@ -1,0 +1,300 @@
+Homem de Ferro
+Capitão América
+Thor
+Hulk
+Viúva Negra
+Homem-Aranha
+Pantera Negra
+Doutor Estranho
+Capitã Marvel
+Thanos
+Loki
+Groot
+Rocket Raccoon
+Star-Lord
+Gamora
+Deadpool
+Wolverine
+Magneto
+Professor Xavier
+Feiticeira Escarlate
+Visão
+Gavião Arqueiro
+Nick Fury
+Homem-Formiga
+Venom
+Batman
+Superman
+Mulher-Maravilha
+Coringa
+Arlequina
+Aquaman
+Flash
+Mulher-Gato
+Pinguim
+Lex Luthor
+Robin
+Bane
+Darth Vader
+Luke Skywalker
+Princesa Leia
+Han Solo
+Chewbacca
+Yoda
+Obi-Wan Kenobi
+R2-D2
+C-3PO
+Kylo Ren
+Rey
+Grogu (Baby Yoda)
+Boba Fett
+Mandaloriano
+Imperador Palpatine
+Harry Potter
+Hermione Granger
+Rony Weasley
+Dumbledore
+Voldemort
+Severo Snape
+Hagrid
+Draco Malfoy
+Dobby
+Sirius Black
+Minerva McGonagall
+Bellatrix Lestrange
+Gandalf
+Frodo
+Gollum
+Aragorn
+Legolas
+Samwise Gamgee
+Sauron
+Bilbo Bolseiro
+James Bond
+Indiana Jones
+Rocky Balboa
+Rambo
+Exterminador do Futuro
+Sarah Connor
+RoboCop
+Predador
+Ellen Ripley
+Marty McFly
+Doc Brown
+E.T.
+Forrest Gump
+Jack Sparrow
+Neo
+Trinity
+Morpheus
+Agente Smith
+John Wick
+Ethan Hunt
+Jason Bourne
+John McClane
+Dominic Toretto
+Vito Corleone
+Michael Corleone
+Tony Montana
+Hannibal Lecter
+Norman Bates
+Freddy Krueger
+Jason Voorhees
+Chucky
+Pennywise
+Ghostface
+Annabelle
+Michael Myers
+Jigsaw
+Jack Torrance
+Samara (O Chamado)
+Dorothy (O Mágico de Oz)
+Mary Poppins
+Willy Wonka
+Edward Mãos de Tesoura
+Beetlejuice
+Jack Dawson
+Rose (Titanic)
+Mad Max
+Furiosa
+Maximus (Gladiador)
+Ace Ventura
+O Máskara
+Austin Powers
+Borat
+Mr. Bean
+Sherlock Holmes
+Godzilla
+King Kong
+Barbie
+Ken
+Paul Atreides
+Katniss Everdeen
+Bella Swan
+Edward Cullen
+Jacob Black
+Optimus Prime
+Bumblebee
+Lara Croft
+Tyler Durden
+Mia Wallace
+A Noiva (Kill Bill)
+Leon (O Profissional)
+Amélie Poulain
+Chapeleiro Maluco
+Alice (País das Maravilhas)
+Peter Pan
+Capitão Gancho
+Pinóquio
+Shrek
+Burro (Shrek)
+Fiona
+Gato de Botas
+Woody
+Buzz Lightyear
+Nemo
+Dory
+Simba
+Mufasa
+Scar
+Timão
+Pumba
+Elsa
+Anna (Frozen)
+Olaf
+Moana
+Maui
+Mulan
+Aladdin
+Gênio da Lâmpada
+Jasmine
+Ariel
+Úrsula
+Cinderela
+Branca de Neve
+Bela (A Bela e a Fera)
+Fera
+Rapunzel
+Malévola
+Cruella de Vil
+Stitch
+Mike Wazowski
+Sulley
+Relâmpago McQueen
+Mate
+Wall-E
+Remy (Ratatouille)
+Sr. Incrível
+Mulher-Elástica
+Edna Moda
+Gru
+Minions
+Po (Kung Fu Panda)
+Alegria (Divertida Mente)
+Carl Fredricksen
+Sid (A Era do Gelo)
+Scrat
+Rei Julien
+Banguela
+Walter White
+Jesse Pinkman
+Saul Goodman
+Jon Snow
+Daenerys Targaryen
+Tyrion Lannister
+Cersei Lannister
+Arya Stark
+Sansa Stark
+Ned Stark
+Jaime Lannister
+Joffrey Baratheon
+Khal Drogo
+Eleven
+Jim Hopper
+Vecna
+Sheldon Cooper
+Penny
+Ross Geller
+Rachel Green
+Monica Geller
+Chandler Bing
+Joey Tribbiani
+Phoebe Buffay
+Michael Scott
+Dwight Schrute
+Jim Halpert
+Ted Mosby
+Barney Stinson
+Jake Peralta
+Homer Simpson
+Marge Simpson
+Bart Simpson
+Lisa Simpson
+Sr. Burns
+Peter Griffin
+Stewie Griffin
+Rick Sanchez
+Morty
+Professor (La Casa de Papel)
+Tóquio
+Berlim
+Nairóbi
+Wandinha Addams
+Tony Soprano
+Dexter Morgan
+Gregory House
+Meredith Grey
+Rick Grimes
+Daryl Dixon
+Negan
+Lucifer Morningstar
+Thomas Shelby
+Jogador 456 (Round 6)
+Joel (The Last of Us)
+Ellie (The Last of Us)
+Capitão Pátria
+Billy Butcher
+Carrie Bradshaw
+Blair Waldorf
+Chaves
+Chapolin Colorado
+Seu Madruga
+Kiko
+Dona Florinda
+Professor Girafales
+Bruxa do 71
+Seu Barriga
+Chris (Todo Mundo Odeia o Chris)
+Julius (Todo Mundo Odeia o Chris)
+Rochelle (Todo Mundo Odeia o Chris)
+Will (Um Maluco no Pedaço)
+Steve Urkel
+Hannah Montana
+Jack Bauer
+Don Draper
+Michael Scofield
+Beth Harmon
+Logan Roy
+Emily (Emily em Paris)
+Assane Diop (Lupin)
+Annalise Keating
+Olivia Pope
+Spock
+Capitão Kirk
+Fox Mulder
+Dana Scully
+MacGyver
+Xena
+Buffy
+Sabrina (Aprendiz de Feiticeira)
+Doctor Who
+Elliot Alderson
+Geralt de Rívia
+Kevin McCallister
+Jack Skellington
+Neytiri (Avatar)
+Gizmo (Gremlins)
+Motoqueiro Fantasma
+Tarzan
+Hércules
+Pocahontas
