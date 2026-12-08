@@ -88,14 +88,30 @@ async function api(lang: string, params: Record<string, string>) {
 
 const COMMON = { prop: "pageimages|pageprops|description", piprop: "thumbnail", pithumbsize: THUMB, pilicense: "any", ppprop: "disambiguation" };
 
-function acceptable(p: Page | undefined, fiction: boolean, name: string, strict: boolean) {
+const NOT_PERSON_RE = /^(filme|film|s[ée]rie|series|telenovela|novela|[áa]lbum|album|single|can[çc][ãa]o|song|jogo eletr|video game|livro|book|banda|band|programa|clube|club|time|team|empresa|company|cidade|city|munic[ií]pio)\b/i;
+const CHARACTER_RE = /personagem|character|fictional|fict[ií]ci|mascote|mascot|super-?her|superhero|vil[ãa]o|villain/i;
+
+/**
+ * Página aceitável como foto de "name"?
+ *   exact    — o próprio título pedido existe: confia (o nome é o título).
+ *   redirect — a Wikipédia redirecionou (ex.: "Faustão" → "Fausto Silva"):
+ *              aceita se o título bate ou se a página é de pessoa/personagem.
+ *   search   — resultado de busca: o título TEM que bater com o nome.
+ * Em nenhum caso aceita página de filme/série/álbum como foto de pessoa.
+ */
+export function acceptable(p: Page | undefined, fiction: boolean, name: string, mode: "exact" | "redirect" | "search") {
   if (!p || p.missing || !p.thumbnail?.source || p.pageprops?.disambiguation !== undefined) return null;
   if (!p.thumbnail.source.startsWith("https://upload.wikimedia.org/")) return null;
-  if (!titleMatches(name, p.title, strict)) return null;
   const d = p.description ?? "";
-  if (fiction && !(FICTION_RE.test(d) || FICTION_RE.test(p.title) || PERSON_RE.test(d))) return null;
-  // em categorias de pessoas, não aceitar página de filme/série/álbum
-  if (!fiction && /^(filme|film|s[ée]rie|series|telenovela|[áa]lbum|album|single|can[çc][ãa]o|song|jogo|video game)\b/i.test(d)) return null;
+  const isCharacter = CHARACTER_RE.test(d) || /\((personagem|character)/i.test(p.title);
+  const isPerson = PERSON_RE.test(d);
+  if (!fiction && NOT_PERSON_RE.test(d)) return null;
+  if (fiction && d && !(FICTION_RE.test(d) || isPerson)) return null;
+  // personagem: não usar cartaz do filme/série quando o título não é o nome
+  const titleOk = titleMatches(name, p.title, mode === "search");
+  if (mode === "search" && !titleOk) return null;
+  // redirecionamento é curado pela Wikipédia: para pessoas basta não ser filme/álbum (já filtrado acima)
+  if (mode === "redirect" && fiction && !titleOk && !isCharacter) return null;
   return p.thumbnail.source;
 }
 
@@ -110,9 +126,9 @@ async function exactBatch(lang: string, names: string[], fiction: boolean, out: 
     const redirect = new Map((data.query.redirects ?? []).map((r) => [r.from, r.to]));
     const pages = new Map((data.query.pages ?? []).map((p) => [p.title, p]));
     for (const name of chunk) {
-      let t = map.get(name) ?? name;
-      t = redirect.get(t) ?? t;
-      const url = acceptable(pages.get(t), fiction, name, false);
+      const t0 = map.get(name) ?? name;
+      const t = redirect.get(t0) ?? t0;
+      const url = acceptable(pages.get(t), fiction, name, t === t0 ? "exact" : "redirect");
       if (url) out.set(name, url);
       else if (!out.get(name)) out.set(name, null);
     }
@@ -124,7 +140,7 @@ async function search(lang: string, query: string, name: string, fiction: boolea
   if (!data) return undefined;
   const pages = [...(data.query?.pages ?? [])].sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
   for (const p of pages) {
-    const url = acceptable(p, fiction, name, true);
+    const url = acceptable(p, fiction, name, "search");
     if (url) return url;
   }
   return null;
