@@ -8,6 +8,7 @@ import pg from "pg";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright"); // Playwright instalado globalmente
 import { startFakeAnthropic, generated as aiGenerated } from "./fake-anthropic.mjs";
+import { startFakeWiki, photoUrl, queried as wikiQueried } from "./fake-wiki.mjs";
 import { startFakeSupabase, ANON_KEY, SERVICE_KEY, signJwt } from "./fake-supabase.mjs";
 
 const APP = "http://127.0.0.1:3100";
@@ -30,9 +31,11 @@ await db.query("insert into public.hosts(user_id) values ($1)", [HOST_ID]);
 
 const fake = await startFakeSupabase();
 const fakeAi = await startFakeAnthropic(54322);
+const fakeWiki = await startFakeWiki(54323);
 const next = spawn("npx", ["next", "start", "-p", "3100", "-H", "127.0.0.1"], {
   env: { ...process.env, SUPABASE_URL: SUPA, SUPABASE_ANON_KEY: ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, NEXT_TELEMETRY_DISABLED: "1",
-    ANTHROPIC_API_KEY: "sk-ant-fake", ANTHROPIC_BASE_URL: "http://127.0.0.1:54322" },
+    ANTHROPIC_API_KEY: "sk-ant-fake", ANTHROPIC_BASE_URL: "http://127.0.0.1:54322",
+    WIKI_API_BASE: "http://127.0.0.1:54323" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let nextLog = "";
@@ -44,7 +47,7 @@ for (let i = 0; i < 60; i++) {
 }
 
 const browser = await chromium.launch();
-const cleanup = async () => { await browser.close(); next.kill(); fake.close(); fakeAi.close(); await db.end(); };
+const cleanup = async () => { await browser.close(); next.kill(); fake.close(); fakeAi.close(); fakeWiki.close(); await db.end(); };
 
 /** contexto que grava TODAS as respostas recebidas pelo navegador */
 async function recordingContext(opts = {}) {
@@ -152,15 +155,26 @@ try {
     await hp.click("button:has-text('Criar sala')");
     await hp.waitForURL(/\/admin\/rooms\//);
     roomUrl = hp.url();
-    for (const n of ["Host", "Ana", "Bruno"]) {
+    for (const n of ["Host", "Ana", "Bruno", "Carla"]) {
       await hp.fill("input[placeholder='Nome do participante']", n);
       await hp.click("button:has-text('Adicionar')");
       await hp.locator(".people strong", { hasText: n }).waitFor();
     }
   });
 
+  await check("host define a ordem: Carla sobe para 1º", async () => {
+    for (let i = 0; i < 3; i++) {
+      const li = hp.locator(".people li", { hasText: "Carla" });
+      await li.getByRole("button", { name: "Subir Carla" }).click();
+      await hp.waitForTimeout(300);
+    }
+    await hp.waitForFunction(() => document.querySelector(".people li strong")?.textContent === "Carla");
+    const order = (await db.query("select name from participants order by position")).rows.map((r) => r.name);
+    assert.deepEqual(order, ["Carla", "Host", "Ana", "Bruno"]);
+  });
+
   const links = {};
-  for (const [i, n] of ["Host", "Ana", "Bruno"].entries()) {
+  for (const [i, n] of ["Carla", "Host", "Ana", "Bruno"].entries()) {
     await hp.locator(".people li").nth(i).getByRole("button", { name: "Copiar link" }).click();
     links[n] = await hp.evaluate(() => navigator.clipboard.readText());
   }
@@ -171,7 +185,7 @@ try {
 
   // ------------------------------------------------------------------ jogadores
   const players = {};
-  for (const n of ["Host", "Ana", "Bruno"]) {
+  for (const n of ["Carla", "Host", "Ana", "Bruno"]) {
     const R = await recordingContext();
     const p = await R.ctx.newPage();
     await p.goto(links[n]);
@@ -207,7 +221,7 @@ try {
     await check(`${n} vê os outros e NÃO recebe a própria identidade (HTML, RSC, respostas)`, async () => {
       await P.page.getByRole("button", { name: /Atualizar/ }).click();
       const others = Object.entries(players).filter(([m]) => m !== n);
-      for (const [, o] of others) await P.page.getByText(assigned[o.id], { exact: true }).waitFor();
+      for (const [, o] of others) await P.page.locator(".cards").getByText(assigned[o.id], { exact: true }).waitFor();
       await P.page.reload();
       const html = await P.page.content();
       for (const [, o] of others) assert.ok(contains(html, assigned[o.id]));
@@ -222,10 +236,68 @@ try {
   }
   await players.Ana.page.screenshot({ path: `${SHOTS}/07-jogador.png`, fullPage: true });
 
+  await check("fotos: os outros têm foto e a PRÓPRIA foto nunca chega ao jogador", async () => {
+    for (const [n, P] of Object.entries(players)) {
+      await P.page.reload();
+      const others = Object.entries(players).filter(([m]) => m !== n);
+      for (const [, o] of others) {
+        assert.ok(P.all().includes(photoUrl(assigned[o.id])), `${n} não recebeu a foto de ${assigned[o.id]}`);
+      }
+      assert.ok(!P.all().includes(photoUrl(assigned[P.id])), `${n} recebeu a própria foto`);
+      assert.ok(!(await P.page.content()).includes(photoUrl(assigned[P.id])));
+    }
+    const stored = (await db.query("select count(*)::int n from characters where image_url like 'https://upload.wikimedia.org/fake/%'")).rows[0].n;
+    assert.ok(stored >= 4);
+  });
+
+  await check("vez: começa na Carla (1ª), em destaque para todos", async () => {
+    await players.Ana.page.locator(".spotlight .spot-name", { hasText: "Carla" }).waitFor();
+    await players.Ana.page.locator(".spotlight .spot-character", { hasText: assigned[players.Carla.id] }).waitFor();
+    await players.Ana.page.screenshot({ path: `${SHOTS}/07b-vez-de-outro.png`, fullPage: true });
+    assert.equal(await players.Ana.page.getByRole("button", { name: /Passar a vez/ }).count(), 0);
+    await players.Carla.page.getByText("É a sua vez!").waitFor();
+    await players.Carla.page.screenshot({ path: `${SHOTS}/07c-sua-vez.png`, fullPage: true });
+  });
+  await check("vez: Carla passa a vez → Host (personagem do Host continua oculto para ele)", async () => {
+    await players.Carla.page.getByRole("button", { name: /Passar a vez/ }).click();
+    await players.Carla.page.locator(".spotlight .spot-name", { hasText: "Host" }).waitFor();
+    await players.Host.page.reload();
+    await players.Host.page.getByText("É a sua vez!").waitFor();
+    // a vez do Host não revela o personagem do Host para ele mesmo
+    assert.ok(!contains(await players.Host.page.content(), assigned[players.Host.id]));
+    const r = await db.query("select turn_participant_id from rooms");
+    assert.equal(r.rows[0].turn_participant_id, players.Host.id);
+  });
+
+  await check("re-sorteio parcial: só a Ana troca, os outros mantêm", async () => {
+    await hp.goto(roomUrl);
+    await hp.locator(".people li", { hasText: "Ana" }).getByRole("checkbox").check();
+    await hp.getByRole("button", { name: /Sortear novamente \(1\)/ }).click();
+    await hp.getByText("Novo personagem sorteado para: Ana").waitFor();
+    await hp.screenshot({ path: `${SHOTS}/06b-sala-vez-resorteio.png` });
+    const now = Object.fromEntries((await db.query(
+      "select a.participant_id, c.name from assignments a join characters c on c.id=a.character_id")).rows.map((r) => [r.participant_id, r.name]));
+    assert.notEqual(now[players.Ana.id], assigned[players.Ana.id]);
+    for (const n of ["Carla", "Host", "Bruno"]) assert.equal(now[players[n].id], assigned[players[n].id]);
+    assigned[players.Ana.id] = now[players.Ana.id];
+    await players.Bruno.page.getByText(now[players.Ana.id], { exact: true }).first().waitFor({ timeout: 10000 });
+    await players.Ana.page.reload();
+    assert.ok(!contains(await players.Ana.page.content(), now[players.Ana.id]));
+    assert.ok(!contains(players.Ana.all(), now[players.Ana.id]));
+    assert.ok(!players.Ana.all().includes(photoUrl(now[players.Ana.id])));
+  });
+
+  await check("host passa a vez pelo painel e o painel segue sem personagens/fotos", async () => {
+    await hp.getByRole("button", { name: /Passar a vez/ }).click();
+    await hp.locator(".people li", { hasText: "Ana" }).locator(".turn-badge").waitFor();
+    assert.ok(!H.all().includes("upload.wikimedia.org/fake"));
+  });
+
   await check("o host (logado no painel) não recebeu nenhuma identidade", async () => {
     await hp.goto(roomUrl);
     await hp.waitForTimeout(500);
     const all = H.all() + (await hp.content());
+    assert.ok(!all.includes("upload.wikimedia.org/fake"), "painel recebeu foto de personagem sorteado");
     for (const name of Object.values(assigned)) assert.ok(!contains(all, name), `painel vazou ${name}`);
   });
 
@@ -269,6 +341,18 @@ try {
     const room = await (await fetch(`${SUPA}/rest/v1/rpc/admin_get_room`, { method: "POST", headers: h,
       body: JSON.stringify({ p_room: roomUrl.split("/rooms/")[1] }) })).json();
     for (const name of Object.values(assigned)) assert.ok(!contains(JSON.stringify(room), name));
+  });
+  await check("ataque: passar a vez de outro jogador / rota de fotos sem login → negado", async () => {
+    const r = await fetch(`${APP}/api/admin/images`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ categoryId: "00000000-0000-0000-0000-000000000000" }) });
+    assert.equal(r.status, 403);
+    const before = (await db.query("select turn_participant_id from rooms")).rows[0].turn_participant_id;
+    const brunoCookie = (await players.Bruno.ctx.cookies()).find((c) => c.name.startsWith("qse_"));
+    const h = { apikey: ANON_KEY, authorization: `Bearer ${ANON_KEY}`, "content-type": "application/json" };
+    const x = await fetch(`${SUPA}/rest/v1/rpc/player_next_turn`, { method: "POST", headers: h,
+      body: JSON.stringify({ p_participant: players.Bruno.id, p_secret: brunoCookie.value }) });
+    assert.equal(x.status, 401);
+    assert.equal((await db.query("select turn_participant_id from rooms")).rows[0].turn_participant_id, before);
   });
   await check("ataque: rota de IA sem login → 403", async () => {
     const r = await fetch(`${APP}/api/admin/ai`, { method: "POST", headers: { "content-type": "application/json" },

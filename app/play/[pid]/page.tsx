@@ -2,24 +2,49 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { playerCookieName, UUID_RE } from "@/lib/player-session";
+import { resolveAndStore } from "@/lib/photos";
 import PlayView, { type PlayerData } from "./PlayView";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+type RawOther = PlayerData["others"][number] & {
+  character_id?: string | null; character_category?: string | null; needs_image?: boolean | null;
+};
+
+async function loadView(pid: string, secret: string) {
+  const { data } = await createServiceClient().rpc("player_view", { p_participant: pid, p_secret: secret });
+  return (data as (Omit<PlayerData, "others"> & { others: RawOther[] }) | null) ?? null;
+}
+
 export default async function PlayPage({ params }: { params: Promise<{ pid: string }> }) {
   const { pid } = await params;
   const secret = UUID_RE.test(pid) ? (await cookies()).get(playerCookieName(pid))?.value : undefined;
 
-  let data: PlayerData | null = null;
-  if (secret) {
-    // ÚNICA leitura de identidades do sistema: player_view() devolve os outros
-    // participantes e NUNCA a atribuição do próprio participante.
-    const { data: v } = await createServiceClient().rpc("player_view", { p_participant: pid, p_secret: secret });
-    data = (v as PlayerData) ?? null;
+  // ÚNICA leitura de identidades do sistema: player_view() devolve os outros
+  // participantes e NUNCA a atribuição (nem a foto) do próprio participante.
+  let raw = secret ? await loadView(pid, secret) : null;
+
+  // Fotos ainda não buscadas: resolve no servidor (Wikipedia) e grava no banco.
+  // Só envolve personagens dos OUTROS, que este jogador já pode ver.
+  if (raw && secret) {
+    const pending = raw.others.filter((o) => o.needs_image && o.character_id && o.character);
+    if (pending.length) {
+      const byCat = new Map<string, { id: string; name: string }[]>();
+      for (const o of pending) {
+        const k = o.character_category ?? "";
+        byCat.set(k, [...(byCat.get(k) ?? []), { id: o.character_id!, name: o.character! }]);
+      }
+      try {
+        const work = Promise.all([...byCat].map(([cat, items]) => resolveAndStore(items, cat || null)));
+        const timeout = new Promise((r) => setTimeout(r, 6000));
+        await Promise.race([work, timeout]);
+        raw = (await loadView(pid, secret)) ?? raw;
+      } catch { /* sem foto: o avatar mostra as iniciais */ }
+    }
   }
 
-  if (!data) {
+  if (!raw) {
     return (
       <main className="center-page">
         <div className="card narrow">
@@ -31,5 +56,15 @@ export default async function PlayPage({ params }: { params: Promise<{ pid: stri
       </main>
     );
   }
+
+  // Envia ao navegador apenas o necessário.
+  const data: PlayerData = {
+    me: raw.me,
+    room: raw.room,
+    others: raw.others.map((o) => ({
+      id: o.id, name: o.name, position: o.position, character: o.character ?? null,
+      image_url: o.image_url ? o.image_url : null,
+    })),
+  };
   return <PlayView data={data} />;
 }

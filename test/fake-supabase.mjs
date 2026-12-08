@@ -94,7 +94,7 @@ async function rpc(req, res, name) {
     await c.query("begin");
     await c.query(`set local role ${role}`);
     await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(claims)]);
-    const r = await c.query(sql, used.map((a) => body[a.name]));
+    const r = await c.query(sql, used.map((a) => (/^jsonb?$/.test(a.type) && body[a.name] !== null ? JSON.stringify(body[a.name]) : body[a.name])));
     await c.query("commit");
     send(res, 200, r.rows[0].r);
   } catch (e) {

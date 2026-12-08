@@ -7,8 +7,9 @@ import AiGenerator from "./AiGenerator";
 export type Cat = {
   id: string; name: string; active: boolean; ai_hint: string | null;
   total: number; active_count: number; hidden_count: number; hidden_active_count: number;
+  with_image?: number; unchecked_images?: number;
 };
-type Char = { id: string; name: string; active: boolean; source: string; category_id: string; category_name: string };
+type Char = { id: string; name: string; active: boolean; source: string; category_id: string; category_name: string; image_url: string | null };
 type ListResult = { items: Char[]; total_visible: number; hidden_count: number };
 
 const PAGE = 100;
@@ -27,6 +28,8 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
   const [importText, setImportText] = useState("");
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [catForm, setCatForm] = useState<{ id: string | null; name: string; hint: string; active: boolean } | null>(null);
+  const [photo, setPhoto] = useState<{ id: string; url: string } | null>(null);
+  const [photoJob, setPhotoJob] = useState<string | null>(null);
   const [tab, setTab] = useState<"list" | "import" | "ai">("list");
 
   const cat = cats.find((c) => c.id === catId) ?? null;
@@ -53,6 +56,33 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
     if (ok) setMsg({ type: "ok", text: ok(r.data) });
     await Promise.all([loadCats(), loadList()]);
     return r;
+  }
+
+  // Busca fotos na Wikipedia em lotes. O servidor só devolve contagens
+  // (nunca nomes), então personagens surpresa continuam surpresa.
+  async function fetchPhotos(c: Cat) {
+    setMsg(null);
+    let found = 0, processed = 0;
+    try {
+      for (let i = 0; i < 50; i++) {
+        setPhotoJob(`Buscando fotos… ${processed} verificados, ${found} encontradas`);
+        const res = await fetch("/api/admin/images", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ categoryId: c.id }) });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.error ?? "Falha na busca");
+        found += d.found; processed += d.processed;
+        if (!d.remaining || !d.processed) {
+          if (d.remaining) throw new Error(`A Wikipedia não respondeu agora. ${d.remaining} ainda sem verificar — tente mais tarde.`);
+          break;
+        }
+      }
+      setMsg({ type: "ok", text: `Fotos: ${processed} verificados, ${found} encontradas.` });
+    } catch (e) {
+      setMsg({ type: "error", text: `${e instanceof Error ? e.message : "Erro"} (${found} fotos encontradas até aqui)` });
+    } finally {
+      setPhotoJob(null);
+      await Promise.all([loadCats(), loadList()]);
+    }
   }
 
   const refreshAll = useCallback(async () => { await Promise.all([loadCats(), loadList()]); }, [loadCats, loadList]);
@@ -108,6 +138,10 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
           </div>
           {cat && (
             <div className="row wrap">
+              <button className="btn small" disabled={!!photoJob} onClick={() => fetchPhotos(cat)}
+                title={`${cat.with_image ?? 0} com foto · ${cat.unchecked_images ?? 0} ainda não verificados`}>
+                📷 Buscar fotos {cat.unchecked_images ? `(${cat.unchecked_images})` : ""}
+              </button>
               <button className="btn small" onClick={() => setCatForm({ id: cat.id, name: cat.name, hint: cat.ai_hint ?? "", active: cat.active })}>Editar</button>
               <button className="btn small" onClick={() => run("admin_save_category", { p_id: cat.id, p_name: cat.name, p_active: !cat.active, p_ai_hint: cat.ai_hint }, () => cat.active ? "Categoria desativada." : "Categoria ativada.")}>
                 {cat.active ? "Desativar" : "Ativar"}
@@ -117,6 +151,31 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
             </div>
           )}
         </div>
+
+        {photoJob && <p className="notice">{photoJob}</p>}
+        {cat && (
+          <p className="muted small-text">📷 {cat.with_image ?? 0} de {cat.total} com foto{cat.unchecked_images ? ` · ${cat.unchecked_images} ainda não verificados (as fotos também são buscadas sozinhas no sorteio)` : ""}.</p>
+        )}
+
+        {photo && (
+          <form className="stack box" onSubmit={async (e) => {
+            e.preventDefault();
+            if (await run("admin_set_character_image", { p_id: photo.id, p_url: photo.url.trim() }, () => photo.url.trim() ? "Foto salva." : "Foto removida.")) setPhoto(null);
+          }}>
+            <h3>Foto do personagem</h3>
+            <label className="field"><span>Endereço da imagem (https://…). Deixe vazio para ficar sem foto.</span>
+              <input value={photo.url} onChange={(e) => setPhoto({ ...photo, url: e.target.value })} placeholder="https://upload.wikimedia.org/…" maxLength={1000} autoFocus />
+            </label>
+            <div className="row wrap">
+              <button className="btn primary" disabled={busy}>Salvar</button>
+              <button type="button" className="btn" disabled={busy}
+                onClick={async () => { if (await run("admin_set_character_image", { p_id: photo.id, p_url: null }, () => "Foto volta a ser buscada automaticamente.")) setPhoto(null); }}>
+                Buscar automaticamente
+              </button>
+              <button type="button" className="btn ghost" onClick={() => setPhoto(null)}>Cancelar</button>
+            </div>
+          </form>
+        )}
 
         {cat && (
           <div className="tabs">
@@ -216,7 +275,13 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
                           <button className="btn small primary">OK</button>
                           <button type="button" className="btn small ghost" onClick={() => setEditing(null)}>×</button>
                         </form>
-                      ) : c.name}
+                      ) : (
+                        <span className="row" style={{ gap: ".5rem" }}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          {c.image_url ? <img className="thumb" src={c.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="thumb" style={{ background: "rgba(255,255,255,.08)" }} />}
+                          {c.name}
+                        </span>
+                      )}
                     </td>
                     {(!cat || globalSearch) && <td className="muted">{c.category_name}</td>}
                     <td className="muted small-text">{SOURCE[c.source] ?? c.source}</td>
@@ -226,6 +291,7 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
                     </td>
                     <td className="row">
                       <button className="btn small ghost" onClick={() => setEditing({ id: c.id, name: c.name })}>Editar</button>
+                      <button className="btn small ghost" onClick={() => setPhoto({ id: c.id, url: c.image_url ?? "" })}>Foto</button>
                       <button className="btn small ghost danger" onClick={() => confirm(`Excluir "${c.name}"?`) && run("admin_delete_characters", { p_ids: [c.id] })}>Excluir</button>
                     </td>
                   </tr>

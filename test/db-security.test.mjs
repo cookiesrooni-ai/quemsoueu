@@ -111,7 +111,7 @@ test("sala + sorteio: o host não vê identidades em nenhuma resposta administra
 
   const draw = await one(host("select public.admin_start_draw($1)", [roomId]));
   assert.equal(draw.assigned, 4);
-  assert.equal(Object.keys(draw).sort().join(), "assigned,pool"); // só contagens
+  assert.equal(Object.keys(draw).sort().join(), "assigned"); // só contagens
 
   const assigned = (await superPool.query(
     "select p.name pname, c.name cname from assignments a join participants p on p.id=a.participant_id join characters c on c.id=a.character_id where a.room_id=$1", [roomId])).rows;
@@ -127,7 +127,6 @@ test("sala + sorteio: o host não vê identidades em nenhuma resposta administra
 
   // sorteio não pode ser refeito nem alterado sem reinício
   await assert.rejects(host("select public.admin_start_draw($1)", [roomId]), /já foi realizado/);
-  await assert.rejects(host("select public.admin_add_participant($1, 'Davi')", [roomId]), /antes do sorteio/);
   await assert.rejects(host("select public.admin_update_room($1,'x','all',null,10)", [roomId]), /antes do sorteio/);
 });
 
@@ -155,7 +154,7 @@ test("player_view: vê os outros, NUNCA a si mesmo", async () => {
     const v = await one(server("select public.player_view($1, $2)", [p.id, p.secret]));
     const raw = JSON.stringify(v);
     assert.equal(v.me.name, name);
-    assert.deepEqual(Object.keys(v.me).sort(), ["id", "name"]);
+    assert.deepEqual(Object.keys(v.me).sort(), ["id", "name", "position"]);
     assert.equal(v.others.length, 3);
     assert.ok(!v.others.some((o) => o.id === p.id));
     assert.ok(!raw.includes(assigned[p.id]), `${name} viu a própria identidade!`);
@@ -266,4 +265,126 @@ test("ações em massa nos ocultos não revelam nomes", async () => {
   const hid = (await superPool.query("select id from characters where category_id=$1 limit 1", [cat])).rows[0].id;
   await assert.rejects(host("select public.admin_save_character($1, null, 'x', true)", [hid]), /não encontrado/);
   await assert.rejects(host("select public.admin_exclude_character($1, $2, true)", [roomId, hid]), /antes do sorteio/);
+});
+
+test("re-sorteio parcial: só os escolhidos mudam, sem repetir personagens em jogo", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Parcial', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["P-A", "P-B", "P-C", "P-D", "P-E", "P-F"]]);
+  const room = await one(host("select (public.admin_create_room('Parcial', 'selected', $1, 10))->>'id'", [[cat]]));
+  const ids = [];
+  for (const n of ["R1", "R2", "R3", "R4"]) ids.push((await one(host("select public.admin_add_participant($1, $2)", [room, n]))).id);
+  await assert.rejects(host("select public.admin_redraw($1, $2)", [room, [ids[0]]]), /em andamento/);
+  await host("select public.admin_start_draw($1)", [room]);
+  const get = async () => Object.fromEntries((await superPool.query(
+    "select participant_id, c.name from assignments a join characters c on c.id=a.character_id where a.room_id=$1", [room])).rows.map((r) => [r.participant_id, r.name]));
+  for (let i = 0; i < 10; i++) {
+    const before = await get();
+    const r = await one(host("select public.admin_redraw($1, $2)", [room, [ids[1]]]));
+    assert.deepEqual(Object.keys(r), ["assigned"]);
+    const after = await get();
+    assert.equal(after[ids[0]], before[ids[0]]);
+    assert.equal(after[ids[2]], before[ids[2]]);
+    assert.equal(after[ids[3]], before[ids[3]]);
+    assert.notEqual(after[ids[1]], before[ids[1]], "deveria trocar o personagem");
+    assert.equal(new Set(Object.values(after)).size, 4);
+  }
+  // participante novo entra durante a partida sem personagem e recebe no re-sorteio
+  const novo = (await one(host("select public.admin_add_participant($1, 'R5')", [room]))).id;
+  let roomData = await one(host("select public.admin_get_room($1)", [room]));
+  assert.equal(roomData.participants.find((p) => p.id === novo).has_character, false);
+  await host("select public.admin_redraw($1, $2)", [room, [novo]]);
+  roomData = await one(host("select public.admin_get_room($1)", [room]));
+  assert.ok(roomData.participants.every((p) => p.has_character));
+  assert.equal(new Set(Object.values(await get())).size, 5);
+  // pool esgotado: 6 personagens, 5 em jogo, re-sortear 2 com 1 livre ainda funciona (pode repetir o próprio)
+  await host("select public.admin_redraw($1, $2)", [room, [ids[0], ids[1]]]);
+  assert.equal(new Set(Object.values(await get())).size, 5);
+  // id de outra sala é ignorado
+  await assert.rejects(host("select public.admin_redraw($1, $2)", [room, [people.Ana.id]]), /Selecione/);
+  // encerrada não aceita novos
+  await host("select public.admin_end_room($1)", [room]);
+  await assert.rejects(host("select public.admin_add_participant($1, 'R6')", [room]), /encerrada/);
+});
+
+test("ordem e vez: reordenar, passar a vez, só quem está na vez passa", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Vez', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["V1", "V2", "V3", "V4"]]);
+  const room = await one(host("select (public.admin_create_room('Vez', 'selected', $1, 10))->>'id'", [[cat]]));
+  const p = {};
+  for (const n of ["A", "B", "C"]) {
+    const r = await one(host("select public.admin_add_participant($1, $2)", [room, n]));
+    const c = await one(server("select public.player_claim($1)", [r.link_token]));
+    p[n] = { id: r.id, secret: c.session_secret };
+  }
+  await host("select public.admin_reorder_participants($1, $2)", [room, [p.C.id, p.A.id, p.B.id]]);
+  await assert.rejects(host("select public.admin_reorder_participants($1, $2)", [room, [p.C.id, p.A.id]]), /inválida/);
+  await assert.rejects(host("select public.admin_reorder_participants($1, $2)", [room, [p.C.id, p.A.id, people.Ana.id]]), /inválida/);
+  await host("select public.admin_start_draw($1)", [room]);
+  const turn = async () => (await one(host("select public.admin_get_room($1)", [room]))).room.turn_participant_id;
+  assert.equal(await turn(), p.C.id);
+  const vA = await one(server("select public.player_view($1, $2)", [p.A.id, p.A.secret]));
+  assert.equal(vA.room.turn_participant_id, p.C.id);
+  assert.deepEqual(vA.others.map((o) => o.name), ["C", "B"]); // ordem
+  // A não pode passar a vez de C
+  await assert.rejects(server("select public.player_next_turn($1, $2)", [p.A.id, p.A.secret]), /Não é a sua vez/);
+  await assert.rejects(server("select public.player_next_turn($1, $2)", [p.C.id, p.A.secret]), /Sessão inválida/);
+  await server("select public.player_next_turn($1, $2)", [p.C.id, p.C.secret]);
+  assert.equal(await turn(), p.A.id);
+  await host("select public.admin_next_turn($1)", [room]);
+  assert.equal(await turn(), p.B.id);
+  await host("select public.admin_next_turn($1)", [room]);
+  assert.equal(await turn(), p.C.id); // volta ao início
+  await host("select public.admin_set_turn($1, $2)", [room, p.B.id]);
+  assert.equal(await turn(), p.B.id);
+  await assert.rejects(host("select public.admin_set_turn($1, $2)", [room, people.Ana.id]), /não encontrado/);
+  // removido na vez -> vez passa a ser nula e "próximo" volta ao primeiro
+  await host("select public.admin_remove_participant($1)", [p.B.id]);
+  await host("select public.admin_next_turn($1)", [room]);
+  assert.equal(await turn(), p.C.id);
+  // a visão continua sem a própria identidade e anon/host não passam a vez pela API
+  await assert.rejects(as("anon", null, "select public.player_next_turn($1, $2)", [p.C.id, p.C.secret]), /permission denied/);
+  await assert.rejects(host("select public.player_next_turn($1, $2)", [p.C.id, p.C.secret]), /permission denied/);
+});
+
+test("fotos: só imagens do Wikimedia via servidor; host define manualmente; própria foto nunca vai ao jogador", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Fotos', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["F1", "F2", "F3"]]);
+  await server("select public.srv_import_ai($1, $2, true)", [cat, ["F-oculto"]]);
+  const need = await one(server("select public.srv_characters_needing_image($1, 10)", [cat]));
+  assert.equal(need.remaining, 4);
+  const byName = Object.fromEntries(need.items.map((i) => [i.name, i.id]));
+  const n = await one(server("select public.srv_set_character_images($1)", [JSON.stringify([
+    { id: byName.F1, url: "https://upload.wikimedia.org/x/F1.jpg" },
+    { id: byName.F2, url: "https://evil.example.com/F2.jpg" },
+    { id: byName["F-oculto"], url: "https://upload.wikimedia.org/x/oculto.jpg" },
+  ])]));
+  assert.equal(n, 3);
+  const list = await one(host("select public.admin_list_characters($1, null, 50, 0, false)", [cat]));
+  const img = Object.fromEntries(list.items.map((i) => [i.name, i.image_url]));
+  assert.equal(img.F1, "https://upload.wikimedia.org/x/F1.jpg");
+  assert.equal(img.F2, null); // host externo recusado
+  assert.ok(!JSON.stringify(list).includes("oculto.jpg"));
+  await host("select public.admin_set_character_image($1, $2)", [byName.F3, "https://example.com/f3.png"]);
+  await assert.rejects(host("select public.admin_set_character_image($1, $2)", [byName.F3, "javascript:alert(1)"]), /https/);
+  await assert.rejects(host("select public.admin_set_character_image($1, $2)", [byName["F-oculto"], "https://x.com/a.png"]), /não encontrado/);
+  await assert.rejects(host("select public.srv_set_character_images($1)", ["[]"]), /permission denied/);
+  await assert.rejects(host("select public.srv_characters_needing_image($1, 10)", [cat]), /permission denied/);
+
+  // jogador vê a foto dos outros, nunca a própria
+  const room = await one(host("select (public.admin_create_room('Fotos', 'selected', $1, 10))->>'id'", [[cat]]));
+  const p = {};
+  for (const nm of ["X", "Y"]) {
+    const r = await one(host("select public.admin_add_participant($1, $2)", [room, nm]));
+    p[nm] = { id: r.id, secret: (await one(server("select public.player_claim($1)", [r.link_token]))).session_secret };
+  }
+  await host("select public.admin_start_draw($1)", [room]);
+  for (const nm of ["X", "Y"]) {
+    const mine = (await superPool.query("select c.name, c.image_url from assignments a join characters c on c.id=a.character_id where a.participant_id=$1", [p[nm].id])).rows[0];
+    const v = await one(server("select public.player_view($1, $2)", [p[nm].id, p[nm].secret]));
+    const raw = JSON.stringify(v);
+    assert.ok(!raw.includes(`"${mine.name}"`));
+    if (mine.image_url) assert.ok(!raw.includes(mine.image_url), "foto própria vazou");
+  }
+  const roomJson = JSON.stringify(await one(host("select public.admin_get_room($1)", [room])));
+  assert.ok(!roomJson.includes("upload.wikimedia") && !roomJson.includes("example.com"));
 });

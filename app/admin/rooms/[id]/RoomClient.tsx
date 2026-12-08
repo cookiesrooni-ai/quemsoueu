@@ -7,12 +7,13 @@ import CategoryModePicker from "@/app/admin/CategoryModePicker";
 import { MODE_LABEL, STATUS_LABEL } from "@/lib/labels";
 
 type Participant = {
-  id: string; name: string; link_token: string | null; claimed: boolean; revoked: boolean;
+  id: string; name: string; position: number; link_token: string | null; claimed: boolean; revoked: boolean;
   last_seen_at: string | null; has_character: boolean;
 };
 export type RoomData = {
   room: { id: string; name: string; status: "lobby" | "playing" | "finished"; category_mode: string;
-          max_participants: number; round: number; drawn_category: string | null };
+          max_participants: number; round: number; drawn_category: string | null;
+          turn_participant_id: string | null };
   category_ids: string[];
   pool: { pool: number; mode: string };
   participants: Participant[];
@@ -41,6 +42,26 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
   const roomId = initial.room.id;
   const r = data.room;
   const lobby = r.status === "lobby";
+  const playing = r.status === "playing";
+  const [selected, setSelected] = useState<string[]>([]);
+  const ids = data.participants.map((p) => p.id);
+  const sel = selected.filter((id) => ids.includes(id));
+  const turnName = data.participants.find((p) => p.id === r.turn_participant_id)?.name;
+
+  async function move(i: number, d: -1 | 1) {
+    const j = i + d;
+    if (j < 0 || j >= ids.length) return;
+    const next = [...ids];
+    [next[i], next[j]] = [next[j], next[i]];
+    setData((cur) => ({ ...cur, participants: next.map((id) => cur.participants.find((p) => p.id === id)!) }));
+    await run("admin_reorder_participants", { p_room: roomId, p_ids: next });
+  }
+
+  async function redraw(list: string[]) {
+    const names = data.participants.filter((p) => list.includes(p.id)).map((p) => p.name).join(", ");
+    if (!confirm(`Sortear um novo personagem para: ${names}? Os demais continuam com o personagem atual.`)) return;
+    if (await run("admin_redraw", { p_room: roomId, p_participants: list }, `Novo personagem sorteado para: ${names}.`)) setSelected([]);
+  }
 
   const reload = useCallback(async () => {
     const res = await adminRpc<RoomData>("admin_get_room", { p_room: roomId });
@@ -103,12 +124,12 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
         <div className="row wrap">
           {lobby && (
             <button className="btn primary big" disabled={busy || data.participants.length < 2 || !enough}
-              onClick={() => confirm("Iniciar o sorteio? Depois disso, só reiniciando a partida.") &&
+              onClick={() => confirm("Iniciar o sorteio? A vez começa pelo 1º da lista.") &&
                 run("admin_start_draw", { p_room: roomId }, "Sorteio realizado! Cada participante já pode ver os outros.")}>
               🎲 Iniciar sorteio
             </button>
           )}
-          {r.status === "playing" && (
+          {playing && (
             <button className="btn" disabled={busy} onClick={() => confirm("Encerrar a partida?") && run("admin_end_room", { p_room: roomId }, "Partida encerrada.")}>
               Encerrar partida
             </button>
@@ -125,6 +146,24 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
 
       {msg && <p className={msg.type === "error" ? "error" : "success"}>{msg.text}</p>}
 
+      {playing && (
+        <div className="card turn-panel">
+          <div className="row between wrap">
+            <div>
+              <p className="muted small-text">Vez de</p>
+              <h2 style={{ margin: 0 }}>{turnName ?? "—"}</h2>
+            </div>
+            <div className="row wrap">
+              <button className="btn primary" disabled={busy} onClick={() => run("admin_next_turn", { p_room: roomId })}>Passar a vez ➜</button>
+              <button className="btn" disabled={busy || !sel.length} onClick={() => redraw(sel)}>
+                🎲 Sortear novamente {sel.length ? `(${sel.length})` : "selecionados"}
+              </button>
+            </div>
+          </div>
+          <p className="muted small-text">Marque os participantes na lista para sortear um novo personagem só para eles. Os outros mantêm o personagem atual.</p>
+        </div>
+      )}
+
       <div className="notice">
         🔒 Esta tela <strong>nunca</strong> mostra os personagens sorteados. Se você também vai jogar, adicione-se como
         participante e abra o <em>seu</em> link no seu celular. Cada link só funciona no primeiro aparelho que o abrir.
@@ -136,7 +175,7 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
             <h2>Participantes <small className="muted">{data.participants.length}/{r.max_participants}</small></h2>
             <button className="btn small ghost" onClick={reload}>Atualizar</button>
           </div>
-          {lobby && (
+          {r.status !== "finished" && (
             <form className="row" onSubmit={async (e) => {
               e.preventDefault();
               if (await run("admin_add_participant", { p_room: roomId, p_name: newName })) setNewName("");
@@ -146,19 +185,38 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
               <button className="btn primary" disabled={busy || full}>Adicionar</button>
             </form>
           )}
-          {full && lobby && <p className="muted small-text">Sala cheia. Aumente o máximo nas configurações.</p>}
+          {playing && <p className="muted small-text">Quem entrar agora fica sem personagem até você usar “Sortear novamente” para essa pessoa.</p>}
+          {full && r.status !== "finished" && <p className="muted small-text">Sala cheia. Aumente o máximo nas configurações.</p>}
           <ul className="people">
-            {data.participants.map((p) => (
+            {data.participants.map((p, i) => (
               <li key={p.id}>
                 <div className="person">
+                  {playing && (
+                    <input type="checkbox" aria-label={`Selecionar ${p.name}`} checked={sel.includes(p.id)}
+                      onChange={(e) => setSelected((s) => e.target.checked ? [...s, p.id] : s.filter((x) => x !== p.id))} />
+                  )}
+                  <span className="muted small-text">{i + 1}.</span>
                   <span className={`dot ${online(p) ? "on" : p.claimed ? "idle" : ""}`} />
                   <strong>{p.name}</strong>
+                  {playing && r.turn_participant_id === p.id && <span className="turn-badge">VEZ</span>}
                   <span className="muted small-text">
                     {p.revoked ? "link revogado" : p.claimed ? (online(p) ? "conectado" : "entrou") : "link não aberto"}
                     {!lobby && (p.has_character ? " · personagem sorteado" : " · sem personagem")}
                   </span>
                 </div>
                 <div className="row wrap">
+                  {r.status !== "finished" && (
+                    <span className="order-btns">
+                      <button className="btn small ghost" aria-label={`Subir ${p.name}`} disabled={busy || i === 0} onClick={() => move(i, -1)}>↑</button>
+                      <button className="btn small ghost" aria-label={`Descer ${p.name}`} disabled={busy || i === ids.length - 1} onClick={() => move(i, 1)}>↓</button>
+                    </span>
+                  )}
+                  {playing && r.turn_participant_id !== p.id && (
+                    <button className="btn small ghost" disabled={busy} onClick={() => run("admin_set_turn", { p_room: roomId, p_participant: p.id })}>Dar a vez</button>
+                  )}
+                  {playing && (
+                    <button className="btn small ghost" disabled={busy} onClick={() => redraw([p.id])}>Sortear de novo</button>
+                  )}
                   {p.link_token && (
                     <button className="btn small" onClick={() => copy(p)}>{copied === p.id ? "Copiado!" : "Copiar link"}</button>
                   )}
@@ -181,7 +239,7 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
               </li>
             ))}
           </ul>
-          {!data.participants.length && <p className="muted">Adicione os jogadores (inclusive você, se for jogar).</p>}
+          {!data.participants.length && <p className="muted">Adicione os jogadores (inclusive você, se for jogar). Use ↑ ↓ para definir a ordem das vezes.</p>}
         </section>
 
         <section className="card">

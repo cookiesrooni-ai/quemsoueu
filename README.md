@@ -67,6 +67,9 @@ reforçadas **no servidor**; o navegador nunca recebe a identidade do próprio j
 2. **SQL Editor** → cole e execute, nesta ordem:
    1. `supabase/migrations/20261204000001_schema.sql`
    2. `supabase/seed.sql` (12 categorias iniciais + cerca de 300 personagens no modo surpresa)
+   3. `supabase/migrations/20261208000001_turns_redraw_photos.sql` (ordem/vez, re-sorteio parcial, fotos)
+
+   **Já tem o projeto publicado?** Rode só o arquivo 3 no SQL Editor (ele não apaga dados).
 
    Alternativa com a CLI: `supabase link --project-ref <ref>` e `supabase db push`, depois rode o seed.
 3. **Authentication → Sign In / Providers**: mantenha *Email* habilitado e **desative "Allow new users to sign up"**
@@ -92,6 +95,7 @@ reforçadas **no servidor**; o navegador nunca recebe a identidade do próprio j
    | `SUPABASE_SERVICE_ROLE_KEY` | chave service_role/secret (**nunca** com prefixo `NEXT_PUBLIC_`) |
    | `ANTHROPIC_API_KEY` | opcional — habilita a geração por IA |
    | `AI_MODEL` | opcional — padrão `claude-opus-5-5` |
+   | `WIKIMEDIA_USER_AGENT` | opcional — identificação enviada à Wikipédia na busca de fotos, ex.: `QuemSouEu/1.0 (seu-email@exemplo.com)` |
 
 4. **Deploy**. Acesse `https://seu-app.vercel.app/login` e entre com o usuário host.
 
@@ -120,14 +124,19 @@ npm run dev
    - **Todas** — todos os personagens ativos de todas as categorias ativas (categorias novas entram automaticamente);
    - **Selecionadas** — uma ou mais categorias escolhidas;
    - **Aleatória** — no sorteio o sistema escolhe uma categoria ativa com personagens suficientes.
-2. Adicione os participantes (inclusive você, se for jogar) e use **Copiar link** (no celular abre o
+2. Adicione os participantes (inclusive você, se for jogar), ajuste a **ordem das vezes** com ↑ ↓ e use **Copiar link** (no celular abre o
    compartilhamento) para mandar a cada pessoa **o seu** link.
 3. Opcional: em "Excluir personagens desta partida", tire nomes específicos só desta sala.
 4. **Iniciar sorteio**. O sistema confere se há personagens suficientes, sorteia sem repetir e grava no banco.
-   A partir daí a sala fica travada; para mudar algo, use **Reiniciar** (apaga o sorteio, mantém os links).
-5. Cada jogador vê os cartões dos outros e um **?** para si. O botão **Atualizar** recarrega a lista
-   (no lobby ela atualiza sozinha).
-6. **Encerrar partida** ao final. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
+   A configuração fica travada; para mudar, use **Reiniciar** (apaga o sorteio, mantém os links).
+5. Cada jogador vê os cartões dos outros (com foto pequena do personagem) e um **?** para si, na ordem definida.
+   No topo aparece **em destaque de quem é a vez**: nome, personagem e foto. Quem está na vez vê
+   "É a sua vez!" e o botão **Passar a vez**. A tela atualiza sozinha a cada poucos segundos.
+   O host também pode **Passar a vez** ou **Dar a vez** a alguém pelo painel.
+6. **Sortear novamente só alguns**: durante a partida, marque um ou mais participantes (ou use
+   **Sortear de novo** na linha da pessoa). Só eles recebem personagem novo, diferente do anterior e dos
+   que estão em jogo; os demais continuam iguais. Dá para adicionar alguém no meio da partida e sortear só para essa pessoa.
+7. **Encerrar partida** ao final. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
 
 Se alguém trocar de celular ou perder o acesso: **Novo link** (o aparelho antigo perde o acesso).
 Para tirar alguém: **Revogar** ou **Remover**.
@@ -135,6 +144,15 @@ Para tirar alguém: **Revogar** ou **Remover**.
 ---
 
 ## 4. Manutenção e cadastro de personagens
+
+### Fotos dos personagens
+
+As fotos vêm da Wikipédia (pt, depois en) e são buscadas **no servidor**: automaticamente quando um
+personagem é sorteado, ou de uma vez em **Biblioteca → categoria → 📷 Buscar fotos** (o navegador recebe só
+contagens, então os personagens surpresa continuam surpresa). Só imagens de `upload.wikimedia.org` são aceitas.
+Se a foto vier errada ou não for encontrada, clique em **Foto** na linha do personagem: cole outro endereço
+(https://…), deixe vazio para ficar sem foto, ou **Buscar automaticamente** para tentar de novo.
+Sem foto, aparecem as iniciais. O jogador nunca recebe a foto do próprio personagem.
 
 Tudo em **Biblioteca** (somente o host):
 

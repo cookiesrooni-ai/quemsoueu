@@ -14,6 +14,8 @@ const ALLOWED = new Set([
   "admin_get_room", "admin_add_participant", "admin_remove_participant",
   "admin_regenerate_link", "admin_revoke_link", "admin_exclude_character",
   "admin_start_draw", "admin_end_room", "admin_restart_room",
+  "admin_redraw", "admin_next_turn", "admin_set_turn", "admin_reorder_participants",
+  "admin_set_character_image",
 ]);
 
 export async function adminRpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<ActionResult<T>> {
