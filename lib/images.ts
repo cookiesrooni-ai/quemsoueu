@@ -8,7 +8,8 @@ import "server-only";
 
 const UA = process.env.WIKIMEDIA_USER_AGENT || "QuemSouEu/1.0 (jogo de adivinhacao presencial)";
 const THUMB = "320";
-const MAX_SEARCHES = 12;
+const MAX_SEARCHES = 10;
+const TIME_BUDGET_MS = 35_000; // para caber no limite da função na Vercel
 
 type Page = {
   title: string;
@@ -74,7 +75,7 @@ async function api(lang: string, params: Record<string, string>) {
   try {
     const res = await fetch(`${apiBase(lang)}/w/api.php?${qs}`, {
       headers: { "User-Agent": UA, "Api-User-Agent": UA },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(7000),
       cache: "no-store",
     });
     if (!res.ok) return null;
@@ -151,6 +152,7 @@ async function search(lang: string, query: string, name: string, fiction: boolea
  * Devolve Map nome -> url | null (não encontrado) | undefined (falha temporária).
  */
 export async function findImages(names: string[], category?: string | null) {
+  const started = Date.now();
   const { fiction, hint } = categoryKind(category);
   const out = new Map<string, string | null | undefined>();
   const unique = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
@@ -158,14 +160,20 @@ export async function findImages(names: string[], category?: string | null) {
   const plain = unique.filter((n) => !n.includes("("));
 
   await exactBatch("pt", plain, fiction, out);
+  // Wikipédia recusou (excesso de requisições)? Não insiste agora: tudo fica para depois.
+  if (plain.length && plain.every((n) => out.get(n) === undefined)) {
+    for (const n of unique) out.set(n, undefined);
+    return out;
+  }
   const missingPt = plain.filter((n) => !out.get(n));
   if (missingPt.length) await exactBatch("en", missingPt, fiction, out);
 
   let budget = MAX_SEARCHES;
   for (const name of unique) {
     if (out.get(name)) continue;
-    if (budget <= 0) { out.set(name, undefined); continue; } // fica para a próxima chamada
+    if (budget <= 0 || Date.now() - started > TIME_BUDGET_MS) { out.set(name, undefined); continue; } // fica para a próxima chamada
     budget--;
+    await new Promise((r) => setTimeout(r, 300)); // ritmo gentil com a API
     const q = `${name.replace(/[()]/g, " ")} ${hint}`.replace(/\s+/g, " ").trim();
     let url = await search("pt", q, name, fiction);
     if (url === null) url = await search("en", q.replace(/ personagem$/, " character"), name, fiction);

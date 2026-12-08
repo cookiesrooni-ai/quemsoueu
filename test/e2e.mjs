@@ -112,6 +112,12 @@ try {
     await hp.getByRole("button", { name: "Personagens", exact: true }).click();
     await hp.getByText("Vó Maria").waitFor();
     await hp.screenshot({ path: `${SHOTS}/03-biblioteca-categoria.png` });
+    // busca automática de fotos ao abrir a biblioteca (inclusive surpresa, sem nomes no navegador)
+    await hp.getByText(/Fotos: \d+ verificados/).waitFor({ timeout: 60000 });
+    // (a categoria "Amigos" foi criada depois que a busca começou)
+    const left = (await db.query(`select count(*)::int n from characters c join categories k on k.id=c.category_id
+                                  where c.image_checked_at is null and k.name <> 'Amigos'`)).rows[0].n;
+    assert.equal(left, 0, "busca automática não verificou tudo");
   });
 
   const hidden = (await db.query("select name from characters where hidden")).rows.map((r) => r.name);
@@ -303,14 +309,14 @@ try {
     for (const n of ["Ana", "Bruno", "Carla"]) {
       await players[n].page.locator(".spotlight .spot-name", { hasText: "Host" }).waitFor({ timeout: 10000 });
     }
-    assert.ok(!H.all().includes("upload.wikimedia.org/fake"));
+    for (const name of Object.values(assigned)) assert.ok(!H.all().includes(photoUrl(name)), `painel recebeu a foto de ${name}`);
   });
 
   await check("o host (logado no painel) não recebeu nenhuma identidade", async () => {
     await hp.goto(roomUrl);
     await hp.waitForTimeout(500);
     const all = H.all() + (await hp.content());
-    assert.ok(!all.includes("upload.wikimedia.org/fake"), "painel recebeu foto de personagem sorteado");
+    for (const name of Object.values(assigned)) assert.ok(!all.includes(photoUrl(name)), `painel recebeu a foto de ${name}`);
     for (const name of Object.values(assigned)) assert.ok(!contains(all, name), `painel vazou ${name}`);
   });
 

@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   }
   try {
     const svc = createServiceClient();
-    const { data, error } = await svc.rpc("srv_characters_needing_image", { p_category: body.categoryId, p_limit: 40 });
+    const { data, error } = await svc.rpc("srv_characters_needing_image", { p_category: body.categoryId, p_limit: 30 });
     if (error) throw error;
     const d = data as { category: string | null; items: { id: string; name: string }[]; remaining: number };
     const r = await resolveAndStore(d.items, d.category);

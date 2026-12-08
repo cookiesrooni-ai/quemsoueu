@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { adminRpc } from "@/app/admin/actions";
 import AiGenerator from "./AiGenerator";
 
@@ -60,23 +60,43 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
 
   // Busca fotos na Wikipedia em lotes. O servidor só devolve contagens
   // (nunca nomes), então personagens surpresa continuam surpresa.
-  async function fetchPhotos(c: Cat) {
+  // Busca fotos na Wikipédia em lotes, categoria por categoria. O servidor só
+  // devolve contagens (nunca nomes), então personagens surpresa continuam surpresa.
+  // Se a Wikipédia pedir para esperar, espera e tenta de novo.
+  const stopRef = useRef(false);
+  async function fetchPhotos(list: Cat[]) {
     setMsg(null);
-    let found = 0, processed = 0;
+    stopRef.current = false;
+    let found = 0, processed = 0, skipped = 0;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     try {
-      for (let i = 0; i < 50; i++) {
-        setPhotoJob(`Buscando fotos… ${processed} verificados, ${found} encontradas`);
-        const res = await fetch("/api/admin/images", { method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ categoryId: c.id }) });
-        const d = await res.json();
-        if (!res.ok) throw new Error(d.error ?? "Falha na busca");
-        found += d.found; processed += d.processed;
-        if (!d.remaining || !d.processed) {
-          if (d.remaining) throw new Error(`A Wikipedia não respondeu agora. ${d.remaining} ainda sem verificar — tente mais tarde.`);
-          break;
+      for (const [ci, c] of list.entries()) {
+        let tries = 0;
+        for (let i = 0; i < 100 && !stopRef.current; i++) {
+          const where = list.length > 1 ? `${c.name} (${ci + 1}/${list.length}) · ` : "";
+          setPhotoJob(`📷 ${where}${processed} verificados, ${found} fotos encontradas…`);
+          const res = await fetch("/api/admin/images", { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ categoryId: c.id }) });
+          const d = await res.json().catch(() => ({}));
+          if (res.status === 403) throw new Error(d.error ?? "Sessão expirada");
+          if (!res.ok || !d.processed) {
+            if (res.ok && !d.remaining) break; // categoria concluída
+            if (++tries > 4) { skipped++; break; } // desiste desta categoria por agora
+            for (let s = 20; s > 0 && !stopRef.current; s--) {
+              setPhotoJob(`📷 ${where}a Wikipédia pediu uma pausa — tentando de novo em ${s}s…`);
+              await wait(1000);
+            }
+            continue;
+          }
+          tries = 0;
+          found += d.found; processed += d.processed;
+          if (!d.remaining) break;
+          await wait(500);
         }
+        if (stopRef.current) break;
       }
-      setMsg({ type: "ok", text: `Fotos: ${processed} verificados, ${found} encontradas.` });
+      setMsg({ type: skipped ? "error" : "ok", text: `Fotos: ${processed} verificados, ${found} encontradas.` +
+        (skipped ? ` ${skipped} categoria(s) ficaram para depois (a Wikipédia não respondeu) — abra a Biblioteca mais tarde que a busca continua.` : "") });
     } catch (e) {
       setMsg({ type: "error", text: `${e instanceof Error ? e.message : "Erro"} (${found} fotos encontradas até aqui)` });
     } finally {
@@ -84,6 +104,16 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
       await Promise.all([loadCats(), loadList()]);
     }
   }
+
+  // Ao abrir a Biblioteca, busca sozinho as fotos que faltam (todas as categorias).
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (autoStarted.current) return;
+    autoStarted.current = true;
+    const pending = initialCats.filter((c) => (c.unchecked_images ?? 0) > 0);
+    if (pending.length) void fetchPhotos(pending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const refreshAll = useCallback(async () => { await Promise.all([loadCats(), loadList()]); }, [loadCats, loadList]);
 
@@ -138,7 +168,7 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
           </div>
           {cat && (
             <div className="row wrap">
-              <button className="btn small" disabled={!!photoJob} onClick={() => fetchPhotos(cat)}
+              <button className="btn small" disabled={!!photoJob} onClick={() => fetchPhotos([cat])}
                 title={`${cat.with_image ?? 0} com foto · ${cat.unchecked_images ?? 0} ainda não verificados`}>
                 📷 Buscar fotos {cat.unchecked_images ? `(${cat.unchecked_images})` : ""}
               </button>
@@ -152,7 +182,12 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
           )}
         </div>
 
-        {photoJob && <p className="notice">{photoJob}</p>}
+        {photoJob && (
+          <div className="notice row between wrap">
+            <span>{photoJob}</span>
+            <button className="btn small ghost" onClick={() => { stopRef.current = true; }}>Parar</button>
+          </div>
+        )}
         {cat && (
           <p className="muted small-text">📷 {cat.with_image ?? 0} de {cat.total} com foto{cat.unchecked_images ? ` · ${cat.unchecked_images} ainda não verificados (as fotos também são buscadas sozinhas no sorteio)` : ""}.</p>
         )}
@@ -192,7 +227,7 @@ export default function LibraryClient({ initialCats, aiEnabled }: { initialCats:
             const r = await run<{ inserted: number; duplicates: number; invalid: number }>("admin_import_characters",
               { p_category: cat.id, p_names: names },
               (d) => `${d.inserted} adicionados · ${d.duplicates} duplicados ignorados${d.invalid ? ` · ${d.invalid} inválidos` : ""}.`);
-            if (r) setImportText("");
+            if (r) { setImportText(""); if (!photoJob) void fetchPhotos([cat]); }
           }}>
             <label className="field"><span>Um nome por linha (ou separados por ponto e vírgula)</span>
               <textarea rows={10} value={importText} onChange={(e) => setImportText(e.target.value)} placeholder={"Pelé\nMarta\nRonaldinho Gaúcho"} />
