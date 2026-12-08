@@ -130,9 +130,10 @@ npm run dev
 4. **Iniciar sorteio**. O sistema confere se há personagens suficientes, sorteia sem repetir e grava no banco.
    A configuração fica travada; para mudar, use **Reiniciar** (apaga o sorteio, mantém os links).
 5. Cada jogador vê os cartões dos outros (com foto pequena do personagem) e um **?** para si, na ordem definida.
-   No topo aparece **em destaque de quem é a vez**: nome, personagem e foto. Quem está na vez vê
-   "É a sua vez!" e o botão **Passar a vez**. A tela atualiza sozinha a cada poucos segundos.
-   O host também pode **Passar a vez** ou **Dar a vez** a alguém pelo painel.
+   No topo aparece **em destaque de quem é a vez**: o número na ordem, nome, personagem e foto (começa no nº 1).
+   Cada jogador acompanha no próprio celular: ao fim de cada vez, cada um toca em **Próximo**
+   (ou toca no cartão de alguém para destacá-lo). Isso muda só aquele aparelho, então ninguém pula a vez de ninguém.
+   Se o host usar **Passar a vez** / **Dar a vez** no painel, todos os celulares se ajustam sozinhos.
 6. **Sortear novamente só alguns**: durante a partida, marque um ou mais participantes (ou use
    **Sortear de novo** na linha da pessoa). Só eles recebem personagem novo, diferente do anterior e dos
    que estão em jogo; os demais continuam iguais. Dá para adicionar alguém no meio da partida e sortear só para essa pessoa.
@@ -152,7 +153,10 @@ personagem é sorteado, ou de uma vez em **Biblioteca → categoria → 📷 Bus
 contagens, então os personagens surpresa continuam surpresa). Só imagens de `upload.wikimedia.org` são aceitas.
 Se a foto vier errada ou não for encontrada, clique em **Foto** na linha do personagem: cole outro endereço
 (https://…), deixe vazio para ficar sem foto, ou **Buscar automaticamente** para tentar de novo.
-Sem foto, aparecem as iniciais. O jogador nunca recebe a foto do próprio personagem.
+Sem foto, aparecem as iniciais. A foto só é aceita quando o título da página na Wikipédia corresponde ao nome.
+
+Para apagar todas as fotos e buscar de novo (por exemplo, após uma correção na busca), rode no SQL Editor:
+`update public.characters set image_url = null, image_checked_at = null;` O jogador nunca recebe a foto do próprio personagem.
 
 Tudo em **Biblioteca** (somente o host):
 

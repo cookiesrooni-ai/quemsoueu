@@ -263,3 +263,10 @@ fieldset:disabled { opacity: .6; }
 .order-btns .btn { padding: .15rem .45rem; min-width: 0; }
 .turn-badge { font-size: .7rem; font-weight: 900; padding: .1rem .45rem; border-radius: 999px; background: var(--accent); color: #2a1650; }
 .thumb { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; vertical-align: middle; }
+.spot-number { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; font-size: 1.9rem; font-weight: 900;
+  background: var(--c); color: #2a1650; box-shadow: 0 6px 18px color-mix(in srgb, var(--c) 50%, transparent); }
+.spot-nav { justify-content: center; align-items: center; margin-top: .3rem; }
+.player-card.clickable { cursor: pointer; transition: transform .15s; }
+.player-card.clickable:active { transform: scale(.97); }
+.player-card .order { font-size: .85rem; }
+.player-card.turn .order { opacity: 1; background: var(--c); color: #2a1650; border-radius: 999px; padding: 0 .45rem; }

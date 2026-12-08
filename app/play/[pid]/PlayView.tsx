@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
-import { passTurnAction } from "./actions";
 
 export type PlayerData = {
   me: { id: string; name: string; position: number };
@@ -19,8 +18,6 @@ type Seat = { id: string; name: string; character: string | null; image_url: str
 export default function PlayView({ data }: { data: PlayerData }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [passing, setPassing] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState(() => new Date());
   const refresh = () => start(() => { router.refresh(); setUpdatedAt(new Date()); });
 
@@ -39,17 +36,31 @@ export default function PlayView({ data }: { data: PlayerData }) {
   const seats: Seat[] = [...others.map((o) => ({ ...o, isMe: false })), { id: me.id, name: me.name, position: me.position, character: null, image_url: null, isMe: true }]
     .sort((a, b) => a.position - b.position)
     .map((s, i) => ({ id: s.id, name: s.name, character: s.character, image_url: s.image_url, isMe: s.isMe, color: PALETTE[i % PALETTE.length] }));
-  const turn = playing ? seats.find((s) => s.id === room.turn_participant_id) ?? null : null;
-  const myTurn = turn?.isMe ?? false;
-
-  async function pass() {
-    setPassing(true);
-    setErr(null);
-    const r = await passTurnAction(me.id);
-    setPassing(false);
-    if (!r.ok) setErr(r.error);
-    refresh();
+  // A vez é acompanhada EM CADA APARELHO: "Próximo" avança só nesta tela.
+  // Começa no 1º da ordem; se o host mudar a vez pelo painel, todos acompanham.
+  const storeKey = `qse_turn_${me.id}_${room.round}`;
+  const serverTurn = playing ? room.turn_participant_id : null;
+  const [localTurn, setLocalTurn] = useState<string | null>(null);
+  const lastServer = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (lastServer.current === undefined) {
+      // primeira carga: retoma o que estava salvo neste aparelho
+      let saved: { server: string | null; local: string } | null = null;
+      try { saved = JSON.parse(localStorage.getItem(storeKey) ?? "null"); } catch {}
+      setLocalTurn(saved && saved.server === serverTurn ? saved.local : serverTurn);
+    } else if (lastServer.current !== serverTurn) {
+      setLocalTurn(serverTurn); // host mudou a vez: sincroniza
+    }
+    lastServer.current = serverTurn;
+  }, [serverTurn, storeKey]);
+  function goTo(id: string) {
+    setLocalTurn(id);
+    try { localStorage.setItem(storeKey, JSON.stringify({ server: serverTurn, local: id })); } catch {}
   }
+  const turnIdx = playing ? seats.findIndex((s) => s.id === (localTurn ?? serverTurn)) : -1;
+  const turn = turnIdx >= 0 ? seats[turnIdx] : null;
+  const myTurn = turn?.isMe ?? false;
+  const step = (d: 1 | -1) => turnIdx >= 0 && goTo(seats[(turnIdx + d + seats.length) % seats.length].id);
 
   return (
     <main className="play">
@@ -64,19 +75,18 @@ export default function PlayView({ data }: { data: PlayerData }) {
       </header>
 
       {turn && (
-        <section className={`spotlight ${myTurn ? "mine" : ""}`} style={{ ["--c" as string]: turn.color }} aria-live="polite">
+        <section key={turn.id} className={`spotlight ${myTurn ? "mine" : ""}`} style={{ ["--c" as string]: turn.color }} aria-live="polite">
+          <div className="spot-number">{turnIdx + 1}</div>
           <p className="spot-label">{myTurn ? "É a sua vez!" : "Vez de"}</p>
           {myTurn ? <div className="mystery-card big">?</div> : <Avatar name={turn.character ?? turn.name} url={turn.image_url} size={132} color={turn.color} />}
           <h2 className="spot-name">{turn.name}</h2>
           {myTurn
             ? <p className="spot-character muted">Faça suas perguntas para descobrir quem você é.</p>
             : <p className="spot-character">{turn.character ?? "sem personagem"}</p>}
-          {myTurn && (
-            <button className="btn primary big" onClick={pass} disabled={passing}>
-              {passing ? "Passando…" : "Passar a vez ➜"}
-            </button>
-          )}
-          {err && <p className="error">{err}</p>}
+          <div className="row spot-nav">
+            <button className="btn" onClick={() => step(-1)} aria-label="Vez anterior">‹ Anterior</button>
+            <button className="btn primary big" onClick={() => step(1)}>Próximo ➜</button>
+          </div>
         </section>
       )}
 
@@ -92,13 +102,15 @@ export default function PlayView({ data }: { data: PlayerData }) {
       )}
 
       <div className="row between">
-        <h3>{room.status === "lobby" ? "Jogadores (ordem)" : "Ordem dos jogadores"}</h3>
+        <h3>{room.status === "lobby" ? "Jogadores (ordem)" : "Ordem dos jogadores"}{playing && <small className="muted small-text"> · toque num cartão para destacar</small>}</h3>
         <button className="btn small" onClick={refresh} disabled={pending}>{pending ? "Atualizando…" : "↻ Atualizar"}</button>
       </div>
 
       <ol className="cards">
         {seats.map((s, i) => (
-          <li key={s.id} className={`player-card ${s.isMe ? "me" : ""} ${turn?.id === s.id ? "turn" : ""}`} style={{ ["--c" as string]: s.color }}>
+          <li key={s.id} className={`player-card ${s.isMe ? "me" : ""} ${turn?.id === s.id ? "turn" : ""} ${playing ? "clickable" : ""}`}
+            style={{ ["--c" as string]: s.color }} onClick={playing ? () => goTo(s.id) : undefined}
+            title={playing ? "Tocar para destacar a vez deste jogador" : undefined}>
             <span className="order">{i + 1}</span>
             {room.status !== "lobby" && (s.isMe
               ? <span className="avatar initials mystery" style={{ width: 56, height: 56, fontSize: 24 }}>?</span>

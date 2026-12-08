@@ -250,23 +250,33 @@ try {
     assert.ok(stored >= 4);
   });
 
-  await check("vez: começa na Carla (1ª), em destaque para todos", async () => {
+  await check("vez: começa na Carla (nº 1), em destaque para todos", async () => {
     await players.Ana.page.locator(".spotlight .spot-name", { hasText: "Carla" }).waitFor();
     await players.Ana.page.locator(".spotlight .spot-character", { hasText: assigned[players.Carla.id] }).waitFor();
+    assert.equal(await players.Ana.page.locator(".spot-number").textContent(), "1");
     await players.Ana.page.screenshot({ path: `${SHOTS}/07b-vez-de-outro.png`, fullPage: true });
-    assert.equal(await players.Ana.page.getByRole("button", { name: /Passar a vez/ }).count(), 0);
     await players.Carla.page.getByText("É a sua vez!").waitFor();
     await players.Carla.page.screenshot({ path: `${SHOTS}/07c-sua-vez.png`, fullPage: true });
   });
-  await check("vez: Carla passa a vez → Host (personagem do Host continua oculto para ele)", async () => {
-    await players.Carla.page.getByRole("button", { name: /Passar a vez/ }).click();
-    await players.Carla.page.locator(".spotlight .spot-name", { hasText: "Host" }).waitFor();
-    await players.Host.page.reload();
-    await players.Host.page.getByText("É a sua vez!").waitFor();
-    // a vez do Host não revela o personagem do Host para ele mesmo
-    assert.ok(!contains(await players.Host.page.content(), assigned[players.Host.id]));
+  await check("vez: \"Próximo\" avança só no próprio aparelho e sobrevive a recarregar", async () => {
+    await players.Ana.page.getByRole("button", { name: /Próximo/ }).click();
+    await players.Ana.page.locator(".spotlight .spot-name", { hasText: "Host" }).waitFor();
+    assert.equal(await players.Ana.page.locator(".spot-number").textContent(), "2");
+    await players.Ana.page.waitForTimeout(4500); // atualização automática não desfaz
+    await players.Ana.page.reload();
+    await players.Ana.page.locator(".spotlight .spot-name", { hasText: "Host" }).waitFor();
+    // Bruno não clicou: continua na Carla
+    await players.Bruno.page.locator(".spotlight .spot-name", { hasText: "Carla" }).waitFor();
+    // tocar no cartão destaca o jogador
+    await players.Bruno.page.locator(".cards li", { hasText: "Ana" }).click();
+    await players.Bruno.page.locator(".spotlight .spot-name", { hasText: "Ana" }).waitFor();
     const r = await db.query("select turn_participant_id from rooms");
-    assert.equal(r.rows[0].turn_participant_id, players.Host.id);
+    assert.equal(r.rows[0].turn_participant_id, players.Carla.id);
+  });
+  await check("vez: na vez do próprio Host, o personagem dele continua oculto", async () => {
+    await players.Host.page.getByRole("button", { name: /Próximo/ }).click();
+    await players.Host.page.getByText("É a sua vez!").waitFor();
+    assert.ok(!contains(await players.Host.page.content(), assigned[players.Host.id]));
   });
 
   await check("re-sorteio parcial: só a Ana troca, os outros mantêm", async () => {
@@ -287,9 +297,12 @@ try {
     assert.ok(!players.Ana.all().includes(photoUrl(now[players.Ana.id])));
   });
 
-  await check("host passa a vez pelo painel e o painel segue sem personagens/fotos", async () => {
+  await check("host passa a vez pelo painel → todos os aparelhos sincronizam", async () => {
     await hp.getByRole("button", { name: /Passar a vez/ }).click();
-    await hp.locator(".people li", { hasText: "Ana" }).locator(".turn-badge").waitFor();
+    await hp.locator(".people li", { hasText: "Host" }).locator(".turn-badge").waitFor();
+    for (const n of ["Ana", "Bruno", "Carla"]) {
+      await players[n].page.locator(".spotlight .spot-name", { hasText: "Host" }).waitFor({ timeout: 10000 });
+    }
     assert.ok(!H.all().includes("upload.wikimedia.org/fake"));
   });
 
