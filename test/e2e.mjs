@@ -8,7 +8,7 @@ import pg from "pg";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright"); // Playwright instalado globalmente
 import { startFakeAnthropic, generated as aiGenerated } from "./fake-anthropic.mjs";
-import { startFakeWiki, photoUrl, sparqlCalls } from "./fake-wiki.mjs";
+import { startFakeWiki, photoUrl, sparqlCalls, commonsCalls } from "./fake-wiki.mjs";
 import { startFakeSupabase, ANON_KEY, SERVICE_KEY, signJwt } from "./fake-supabase.mjs";
 
 const APP = "http://127.0.0.1:3100";
@@ -212,6 +212,8 @@ try {
     await c.close();
   });
 
+  const drawMark = H.bodies.length; // daqui em diante, nada do painel pode conter personagens sorteados
+  const sinceDraw = () => H.bodies.slice(drawMark).join("\n");
   await check("host inicia o sorteio", async () => {
     await hp.goto(roomUrl);
     await hp.getByRole("button", { name: /Iniciar sorteio/ }).click();
@@ -255,6 +257,7 @@ try {
     const stored = (await db.query("select count(*)::int n from characters where image_url like 'https://upload.wikimedia.org/fake/%'")).rows[0].n;
     assert.ok(stored >= 4);
     assert.ok(sparqlCalls.length > 0, "Wikidata não foi consultado");
+    assert.ok(commonsCalls.length > 0, "Commons não foi consultado");
   });
 
   await check("vez: começa na Carla (nº 1), em destaque para todos", async () => {
@@ -310,13 +313,13 @@ try {
     for (const n of ["Ana", "Bruno", "Carla"]) {
       await players[n].page.locator(".spotlight .spot-name", { hasText: "Host" }).waitFor({ timeout: 10000 });
     }
-    for (const name of Object.values(assigned)) assert.ok(!H.all().includes(photoUrl(name)), `painel recebeu a foto de ${name}`);
+    for (const name of Object.values(assigned)) assert.ok(!sinceDraw().includes(photoUrl(name)), `painel recebeu a foto de ${name}`);
   });
 
   await check("o host (logado no painel) não recebeu nenhuma identidade", async () => {
     await hp.goto(roomUrl);
     await hp.waitForTimeout(500);
-    const all = H.all() + (await hp.content());
+    const all = sinceDraw() + (await hp.content());
     for (const name of Object.values(assigned)) assert.ok(!all.includes(photoUrl(name)), `painel recebeu a foto de ${name}`);
     for (const name of Object.values(assigned)) assert.ok(!contains(all, name), `painel vazou ${name}`);
   });

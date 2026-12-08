@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 // ou undefined (falha temporária — tentar de novo depois, não gravar).
 
 const UA = process.env.WIKIMEDIA_USER_AGENT || "QuemSouEu/1.0 (jogo de adivinhacao presencial)";
-const THUMB = "320";
+const THUMB = "330"; // a Wikimedia só serve miniaturas em larguras padrão (…, 250, 330, 500, …)
 const MAX_SEARCHES = 10;
 const TIME_BUDGET_MS = 35_000; // para caber no limite da função na Vercel
 
@@ -172,6 +172,33 @@ export function commonsThumb(file: string) {
   return `https://upload.wikimedia.org/wikipedia/commons/thumb/${h[0]}/${h.slice(0, 2)}/${enc}/${THUMB}px-${enc}${ext === "svg" ? ".png" : ""}`;
 }
 
+/** Endereços oficiais das miniaturas no Commons (um pedido para até 50 arquivos). */
+async function commonsUrls(files: string[]) {
+  const out = new Map<string, string>();
+  const fake = process.env.WIKI_API_BASE;
+  const base = fake ? `${fake}/commons` : "https://commons.wikimedia.org";
+  for (let i = 0; i < files.length; i += 50) {
+    const chunk = files.slice(i, i + 50);
+    const qs = new URLSearchParams({ action: "query", format: "json", formatversion: "2", prop: "imageinfo",
+      iiprop: "url", iiurlwidth: THUMB, titles: chunk.map((f) => `File:${f}`).join("|") });
+    try {
+      const res = await fetch(`${base}/w/api.php?${qs}`, { headers: { "User-Agent": UA, "Api-User-Agent": UA },
+        signal: AbortSignal.timeout(7000), cache: "no-store" });
+      if (!res.ok) continue;
+      const data = (await res.json()) as { query?: { normalized?: { from: string; to: string }[];
+        pages?: { title: string; imageinfo?: { thumburl?: string }[] }[] } };
+      const byTitle = new Map((data.query?.pages ?? []).map((p) => [p.title, p.imageinfo?.[0]?.thumburl]));
+      const norm = new Map((data.query?.normalized ?? []).map((n) => [n.from, n.to]));
+      for (const f of chunk) {
+        const t = norm.get(`File:${f}`) ?? `File:${f}`;
+        const u = byTitle.get(t);
+        if (u && u.startsWith("https://upload.wikimedia.org/")) out.set(f, u);
+      }
+    } catch { /* usa o endereço calculado */ }
+  }
+  return out;
+}
+
 type Wd = { img: string | null; human: boolean; anim: boolean; live: boolean; actorImg: string | null };
 
 /** Uma consulta ao Wikidata para vários itens: retrato, se é pessoa, ator que interpreta. */
@@ -216,17 +243,13 @@ async function wikidata(qids: string[]): Promise<Map<string, Wd> | undefined> {
   return out;
 }
 
-/** Melhor imagem para uma página identificada. */
+/** Melhor imagem para uma página identificada: devolve a URL ou o arquivo do Commons ("file:..."). */
 function pick(hit: Hit, wd: Wd | undefined): string | null {
   if (wd) {
-    const img = wd.img ? commonsThumb(wd.img) : null;
-    if (wd.human && img) return img; // retrato da pessoa (evita logos, capas etc.)
+    if (wd.human && wd.img) return `file:${wd.img}`; // retrato da pessoa (evita logos, capas etc.)
     // personagem com ator (filme/série live-action): foto do ator
-    if (!wd.human && !wd.anim && wd.actorImg && (wd.live || !hit.animatedDesc)) {
-      const a = commonsThumb(wd.actorImg);
-      if (a) return a;
-    }
-    return hit.thumb ?? img;
+    if (!wd.human && !wd.anim && wd.actorImg && (wd.live || !hit.animatedDesc)) return `file:${wd.actorImg}`;
+    return hit.thumb ?? (wd.img ? `file:${wd.img}` : null);
   }
   return hit.thumb;
 }
@@ -267,10 +290,21 @@ export async function findImages(names: string[], category?: string | null) {
 
   const qids = [...new Set([...hits.values()].map((h) => h?.qid).filter((q): q is string => !!q))];
   const wd = await wikidata(qids);
+  const picked = new Map<string, string | null>();
+  for (const name of unique) {
+    const hit = hits.get(name);
+    if (hit) picked.set(name, pick(hit, hit.qid ? wd?.get(hit.qid) : undefined));
+  }
+  const files = [...new Set([...picked.values()].filter((v): v is string => !!v?.startsWith("file:")).map((v) => v.slice(5).replace(/_/g, " ")))];
+  const official = await commonsUrls(files);
   for (const name of unique) {
     const hit = hits.get(name);
     if (!hit) { out.set(name, hit); continue; } // null ou undefined
-    const url = pick(hit, hit.qid ? wd?.get(hit.qid) : undefined);
+    let url = picked.get(name) ?? null;
+    if (url?.startsWith("file:")) {
+      const f = url.slice(5).replace(/_/g, " ");
+      url = official.get(f) ?? commonsThumb(f) ?? hit.thumb;
+    }
     // sem imagem na página e o Wikidata não respondeu: tenta de novo depois
     out.set(name, url ?? (wd === undefined && hit.qid ? undefined : null));
   }
