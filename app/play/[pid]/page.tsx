@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/service";
 import { playerCookieName, UUID_RE } from "@/lib/player-session";
-import { resolveAndStore } from "@/lib/photos";
+import { claimAttempts, resolveAndStore } from "@/lib/photos";
 import PlayView, { type PlayerData } from "./PlayView";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +28,9 @@ export default async function PlayPage({ params }: { params: Promise<{ pid: stri
   // Fotos ainda não buscadas: resolve no servidor (Wikipedia) e grava no banco.
   // Só envolve personagens dos OUTROS, que este jogador já pode ver.
   if (raw && secret) {
-    const pending = raw.others.filter((o) => o.needs_image && o.character_id && o.character);
+    const want = raw.others.filter((o) => o.needs_image && o.character_id && o.character);
+    const allowed = new Set(claimAttempts(want.map((o) => o.character_id!)));
+    const pending = want.filter((o) => allowed.has(o.character_id!));
     if (pending.length) {
       const byCat = new Map<string, { id: string; name: string }[]>();
       for (const o of pending) {

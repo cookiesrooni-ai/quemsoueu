@@ -1,8 +1,12 @@
 import "server-only";
+import { createHash } from "node:crypto";
 
-// Busca fotos de personagens na Wikipédia (pt, depois en), NO SERVIDOR.
-// Estratégia gentil com a API: título exato em lote (até 50 por chamada) e,
-// para o que sobrar, algumas buscas individuais.
+// Busca fotos de personagens NO SERVIDOR:
+//  1. Wikipédia (pt, depois en) identifica a página certa: título exato em lote
+//     (até 50 por chamada) e, para o que sobrar, algumas buscas individuais;
+//  2. Wikidata escolhe a melhor imagem dessa página: retrato oficial (P18) para
+//     pessoas; foto do ator (P175) para personagens de filme/série com atores;
+//     senão, a imagem principal da página da Wikipédia.
 // Resultado por nome: string (URL em upload.wikimedia.org), null (não achou)
 // ou undefined (falha temporária — tentar de novo depois, não gravar).
 
@@ -17,7 +21,7 @@ type Page = {
   missing?: boolean;
   description?: string;
   thumbnail?: { source: string };
-  pageprops?: { disambiguation?: string };
+  pageprops?: { disambiguation?: string; wikibase_item?: string };
 };
 
 const FICTION_RE = /personagem|character|fictional|fict[ií]ci|filme|film|s[ée]rie|series|anime|mang[áa]|desenho|cartoon|anima[çc][ãa]o|animated|jogo|game|super-?her|superhero|vil[ãa]o|villain|mascote|mascot|disney|pixar|marvel|dc comics|star wars|harry potter/i;
@@ -87,37 +91,48 @@ async function api(lang: string, params: Record<string, string>) {
   }
 }
 
-const COMMON = { prop: "pageimages|pageprops|description", piprop: "thumbnail", pithumbsize: THUMB, pilicense: "any", ppprop: "disambiguation" };
+const COMMON = { prop: "pageimages|pageprops|description", piprop: "thumbnail", pithumbsize: THUMB, pilicense: "any", ppprop: "disambiguation|wikibase_item" };
 
-const NOT_PERSON_RE = /^(filme|film|s[ée]rie|series|telenovela|novela|[áa]lbum|album|single|can[çc][ãa]o|song|jogo eletr|video game|livro|book|banda|band|programa|clube|club|time|team|empresa|company|cidade|city|munic[ií]pio)\b/i;
+const NOT_PERSON_RE = /^(filme|film|s[ée]rie|series|telenovela|novela|[áa]lbum|album|single|can[çc][ãa]o|song|jogo eletr|video game|livro|book|banda|band|programa|clube|club|time|team|empresa|company|cidade|city|munic[ií]pio|funda[çc][ãa]o|foundation|organiza|organization)\b/i;
 const CHARACTER_RE = /personagem|character|fictional|fict[ií]ci|mascote|mascot|super-?her|superhero|vil[ãa]o|villain/i;
+const ANIMATED_RE = /anima[çc][ãa]o|animad[oa]|animated|desenho|cartoon|anime|mang[áa]|videogame|video game|jogo eletr/i;
+
+type Hit = { thumb: string | null; qid: string | null; animatedDesc: boolean };
 
 /**
- * Página aceitável como foto de "name"?
+ * A página corresponde a "name"? Devolve a imagem da página (se houver) e o
+ * item do Wikidata, ou null.
  *   exact    — o próprio título pedido existe: confia (o nome é o título).
- *   redirect — a Wikipédia redirecionou (ex.: "Faustão" → "Fausto Silva"):
- *              aceita se o título bate ou se a página é de pessoa/personagem.
+ *   redirect — a Wikipédia redirecionou (ex.: "Faustão" → "Fausto Silva").
  *   search   — resultado de busca: o título TEM que bater com o nome.
- * Em nenhum caso aceita página de filme/série/álbum como foto de pessoa.
+ * Em nenhum caso aceita página de filme/série/álbum/organização como pessoa.
  */
-export function acceptable(p: Page | undefined, fiction: boolean, name: string, mode: "exact" | "redirect" | "search") {
-  if (!p || p.missing || !p.thumbnail?.source || p.pageprops?.disambiguation !== undefined) return null;
-  if (!p.thumbnail.source.startsWith("https://upload.wikimedia.org/")) return null;
+export function matchPage(p: Page | undefined, fiction: boolean, name: string, mode: "exact" | "redirect" | "search"): Hit | null {
+  if (!p || p.missing || p.pageprops?.disambiguation !== undefined) return null;
   const d = p.description ?? "";
   const isCharacter = CHARACTER_RE.test(d) || /\((personagem|character)/i.test(p.title);
   const isPerson = PERSON_RE.test(d);
   if (!fiction && NOT_PERSON_RE.test(d)) return null;
   if (fiction && d && !(FICTION_RE.test(d) || isPerson)) return null;
-  // personagem: não usar cartaz do filme/série quando o título não é o nome
   const titleOk = titleMatches(name, p.title, mode === "search");
   if (mode === "search" && !titleOk) return null;
-  // redirecionamento é curado pela Wikipédia: para pessoas basta não ser filme/álbum (já filtrado acima)
   if (mode === "redirect" && fiction && !titleOk && !isCharacter) return null;
-  return p.thumbnail.source;
+  const src = p.thumbnail?.source;
+  const thumb = src && src.startsWith("https://upload.wikimedia.org/") ? src : null;
+  const qid = p.pageprops?.wikibase_item && /^Q\d+$/.test(p.pageprops.wikibase_item) ? p.pageprops.wikibase_item : null;
+  if (!thumb && !qid) return null;
+  return { thumb, qid, animatedDesc: ANIMATED_RE.test(d) };
 }
 
+/** Compatibilidade com os testes: só a URL. */
+export function acceptable(p: Page | undefined, fiction: boolean, name: string, mode: "exact" | "redirect" | "search") {
+  return matchPage(p, fiction, name, mode)?.thumb ?? null;
+}
+
+type HitMap = Map<string, Hit | null | undefined>;
+
 /** Título exato (com redirecionamentos) para vários nomes numa chamada. */
-async function exactBatch(lang: string, names: string[], fiction: boolean, out: Map<string, string | null | undefined>) {
+async function exactBatch(lang: string, names: string[], fiction: boolean, out: HitMap) {
   for (let i = 0; i < names.length; i += 50) {
     const chunk = names.slice(i, i + 50);
     const data = await api(lang, { action: "query", titles: chunk.join("|"), redirects: "1", ...COMMON });
@@ -129,8 +144,8 @@ async function exactBatch(lang: string, names: string[], fiction: boolean, out: 
     for (const name of chunk) {
       const t0 = map.get(name) ?? name;
       const t = redirect.get(t0) ?? t0;
-      const url = acceptable(pages.get(t), fiction, name, t === t0 ? "exact" : "redirect");
-      if (url) out.set(name, url);
+      const hit = matchPage(pages.get(t), fiction, name, t === t0 ? "exact" : "redirect");
+      if (hit) out.set(name, hit);
       else if (!out.get(name)) out.set(name, null);
     }
   }
@@ -141,10 +156,79 @@ async function search(lang: string, query: string, name: string, fiction: boolea
   if (!data) return undefined;
   const pages = [...(data.query?.pages ?? [])].sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
   for (const p of pages) {
-    const url = acceptable(p, fiction, name, "search");
-    if (url) return url;
+    const hit = matchPage(p, fiction, name, "search");
+    if (hit) return hit;
   }
   return null;
+}
+
+/** URL da miniatura de um arquivo do Wikimedia Commons (sem chamada extra). */
+export function commonsThumb(file: string) {
+  const f = file.replace(/ /g, "_");
+  const ext = (f.split(".").pop() ?? "").toLowerCase();
+  if (!["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(ext)) return null;
+  const h = createHash("md5").update(f, "utf8").digest("hex");
+  const enc = encodeURIComponent(f);
+  return `https://upload.wikimedia.org/wikipedia/commons/thumb/${h[0]}/${h.slice(0, 2)}/${enc}/${THUMB}px-${enc}${ext === "svg" ? ".png" : ""}`;
+}
+
+type Wd = { img: string | null; human: boolean; anim: boolean; live: boolean; actorImg: string | null };
+
+/** Uma consulta ao Wikidata para vários itens: retrato, se é pessoa, ator que interpreta. */
+async function wikidata(qids: string[]): Promise<Map<string, Wd> | undefined> {
+  const out = new Map<string, Wd>();
+  if (!qids.length) return out;
+  const endpoint = process.env.WIKIDATA_SPARQL || "https://query.wikidata.org/sparql";
+  for (let i = 0; i < qids.length; i += 50) {
+    const chunk = qids.slice(i, i + 50);
+    const q = `SELECT ?item ?img ?human ?anim ?live ?pimg WHERE {
+  VALUES ?item { ${chunk.map((x) => `wd:${x}`).join(" ")} }
+  OPTIONAL { ?item wdt:P18 ?img }
+  BIND(EXISTS { ?item wdt:P31 wd:Q5 } AS ?human)
+  BIND(EXISTS { ?item wdt:P31/wdt:P279* wd:Q15711870 } AS ?anim)
+  BIND(EXISTS { VALUES ?lc { wd:Q15773317 wd:Q15773347 } ?item wdt:P31/wdt:P279* ?lc } AS ?live)
+  OPTIONAL { ?item wdt:P175 ?p . ?p wdt:P31 wd:Q5 ; wdt:P18 ?pimg . FILTER NOT EXISTS { ?p wdt:P106 wd:Q2405480 } }
+}`;
+    try {
+      const res = await fetch(`${endpoint}?${new URLSearchParams({ query: q, format: "json" })}`, {
+        headers: { "User-Agent": UA, Accept: "application/sparql-results+json" },
+        signal: AbortSignal.timeout(10000),
+        cache: "no-store",
+      });
+      if (!res.ok) return undefined;
+      const data = (await res.json()) as { results: { bindings: Record<string, { value: string }>[] } };
+      const file = (v?: { value: string }) => (v ? decodeURIComponent(v.value.split("/").pop() ?? "") : null);
+      for (const b of data.results.bindings) {
+        const id = b.item.value.split("/").pop()!;
+        const cur = out.get(id);
+        out.set(id, {
+          img: cur?.img ?? file(b.img),
+          human: b.human?.value === "true",
+          anim: b.anim?.value === "true",
+          live: b.live?.value === "true",
+          actorImg: cur?.actorImg ?? file(b.pimg),
+        });
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return out;
+}
+
+/** Melhor imagem para uma página identificada. */
+function pick(hit: Hit, wd: Wd | undefined): string | null {
+  if (wd) {
+    const img = wd.img ? commonsThumb(wd.img) : null;
+    if (wd.human && img) return img; // retrato da pessoa (evita logos, capas etc.)
+    // personagem com ator (filme/série live-action): foto do ator
+    if (!wd.human && !wd.anim && wd.actorImg && (wd.live || !hit.animatedDesc)) {
+      const a = commonsThumb(wd.actorImg);
+      if (a) return a;
+    }
+    return hit.thumb ?? img;
+  }
+  return hit.thumb;
 }
 
 /**
@@ -154,30 +238,41 @@ async function search(lang: string, query: string, name: string, fiction: boolea
 export async function findImages(names: string[], category?: string | null) {
   const started = Date.now();
   const { fiction, hint } = categoryKind(category);
+  const hits: HitMap = new Map();
   const out = new Map<string, string | null | undefined>();
   const unique = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
   // nomes com "(...)" quase nunca são títulos exatos: vão direto para a busca
   const plain = unique.filter((n) => !n.includes("("));
 
-  await exactBatch("pt", plain, fiction, out);
+  await exactBatch("pt", plain, fiction, hits);
   // Wikipédia recusou (excesso de requisições)? Não insiste agora: tudo fica para depois.
-  if (plain.length && plain.every((n) => out.get(n) === undefined)) {
+  if (plain.length && plain.every((n) => hits.get(n) === undefined)) {
     for (const n of unique) out.set(n, undefined);
     return out;
   }
-  const missingPt = plain.filter((n) => !out.get(n));
-  if (missingPt.length) await exactBatch("en", missingPt, fiction, out);
+  const missingPt = plain.filter((n) => !hits.get(n));
+  if (missingPt.length) await exactBatch("en", missingPt, fiction, hits);
 
   let budget = MAX_SEARCHES;
   for (const name of unique) {
-    if (out.get(name)) continue;
-    if (budget <= 0 || Date.now() - started > TIME_BUDGET_MS) { out.set(name, undefined); continue; } // fica para a próxima chamada
+    if (hits.get(name)) continue;
+    if (budget <= 0 || Date.now() - started > TIME_BUDGET_MS) { hits.set(name, undefined); continue; } // fica para a próxima chamada
     budget--;
     await new Promise((r) => setTimeout(r, 300)); // ritmo gentil com a API
     const q = `${name.replace(/[()]/g, " ")} ${hint}`.replace(/\s+/g, " ").trim();
-    let url = await search("pt", q, name, fiction);
-    if (url === null) url = await search("en", q.replace(/ personagem$/, " character"), name, fiction);
-    out.set(name, url);
+    let hit = await search("pt", q, name, fiction);
+    if (hit === null) hit = await search("en", q.replace(/ personagem$/, " character"), name, fiction);
+    hits.set(name, hit);
+  }
+
+  const qids = [...new Set([...hits.values()].map((h) => h?.qid).filter((q): q is string => !!q))];
+  const wd = await wikidata(qids);
+  for (const name of unique) {
+    const hit = hits.get(name);
+    if (!hit) { out.set(name, hit); continue; } // null ou undefined
+    const url = pick(hit, hit.qid ? wd?.get(hit.qid) : undefined);
+    // sem imagem na página e o Wikidata não respondeu: tenta de novo depois
+    out.set(name, url ?? (wd === undefined && hit.qid ? undefined : null));
   }
   return out;
 }

@@ -17,3 +17,16 @@ export async function resolveAndStore(items: Item[], category?: string | null) {
   if (error) throw error;
   return { processed: updates.length, found: updates.filter((u) => u.url).length };
 }
+
+// Cada tela de jogador se atualiza a cada poucos segundos; sem isto, cada
+// atualização de cada celular repetiria a busca (e a Wikipédia bloqueia).
+const attempts = new Map<string, number>();
+const RETRY_MS = 3 * 60_000;
+/** Devolve só os ids que ninguém tentou buscar nos últimos minutos (e os marca). */
+export function claimAttempts(ids: string[]) {
+  const now = Date.now();
+  if (attempts.size > 5000) for (const [k, t] of attempts) if (now - t > RETRY_MS) attempts.delete(k);
+  const ok = ids.filter((id) => now - (attempts.get(id) ?? 0) > RETRY_MS);
+  for (const id of ok) attempts.set(id, now);
+  return ok;
+}

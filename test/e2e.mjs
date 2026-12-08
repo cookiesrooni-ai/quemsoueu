@@ -8,7 +8,7 @@ import pg from "pg";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright"); // Playwright instalado globalmente
 import { startFakeAnthropic, generated as aiGenerated } from "./fake-anthropic.mjs";
-import { startFakeWiki, photoUrl, queried as wikiQueried } from "./fake-wiki.mjs";
+import { startFakeWiki, photoUrl, sparqlCalls } from "./fake-wiki.mjs";
 import { startFakeSupabase, ANON_KEY, SERVICE_KEY, signJwt } from "./fake-supabase.mjs";
 
 const APP = "http://127.0.0.1:3100";
@@ -35,7 +35,7 @@ const fakeWiki = await startFakeWiki(54323);
 const next = spawn("npx", ["next", "start", "-p", "3100", "-H", "127.0.0.1"], {
   env: { ...process.env, SUPABASE_URL: SUPA, SUPABASE_ANON_KEY: ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY, NEXT_TELEMETRY_DISABLED: "1",
     ANTHROPIC_API_KEY: "sk-ant-fake", ANTHROPIC_BASE_URL: "http://127.0.0.1:54322",
-    WIKI_API_BASE: "http://127.0.0.1:54323" },
+    WIKI_API_BASE: "http://127.0.0.1:54323", WIKIDATA_SPARQL: "http://127.0.0.1:54323/sparql" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let nextLog = "";
@@ -254,6 +254,7 @@ try {
     }
     const stored = (await db.query("select count(*)::int n from characters where image_url like 'https://upload.wikimedia.org/fake/%'")).rows[0].n;
     assert.ok(stored >= 4);
+    assert.ok(sparqlCalls.length > 0, "Wikidata não foi consultado");
   });
 
   await check("vez: começa na Carla (nº 1), em destaque para todos", async () => {
