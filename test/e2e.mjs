@@ -268,6 +268,22 @@ try {
     await players.Carla.page.getByText("É a sua vez!").waitFor();
     await players.Carla.page.screenshot({ path: `${SHOTS}/07c-sua-vez.png`, fullPage: true });
   });
+  await check("anotações: na própria vez, pergunta sim/não fica salva só no aparelho", async () => {
+    const pg = players.Carla.page;
+    await pg.fill("input[aria-label='Nova pergunta']", "Sou jogador de tênis?");
+    await pg.getByRole("button", { name: "✔ Sim" }).click();
+    await pg.getByRole("button", { name: "+ Sou homem?" }).click();
+    await pg.getByRole("button", { name: "✘ Não" }).click();
+    await pg.locator(".qtable tbody tr").nth(1).getByRole("button", { name: /talvez/ }).click();
+    await pg.fill("input[aria-label='Meu palpite']", "Federer");
+    await pg.screenshot({ path: `${SHOTS}/07d-anotacoes.png`, fullPage: true });
+    await pg.reload();
+    await pg.locator(".qtable tbody tr").nth(1).locator(".dot.t.on").waitFor();
+    assert.equal(await pg.locator(".qtable tbody tr").count(), 2);
+    assert.equal(await pg.inputValue("input[aria-label='Meu palpite']"), "Federer");
+    await pg.getByText("jogador de tênis").last().waitFor();
+    assert.ok(!players.Carla.all().includes("Sou jogador de tênis"), "anotação foi enviada ao servidor");
+  });
   await check("vez: \"Próximo\" avança só no próprio aparelho e sobrevive a recarregar", async () => {
     await players.Ana.page.getByRole("button", { name: /Próximo/ }).click();
     await players.Ana.page.locator(".spotlight .spot-name", { hasText: "Host" }).waitFor();

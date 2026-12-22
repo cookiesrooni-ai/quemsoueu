@@ -134,6 +134,9 @@ npm run dev
    Cada jogador acompanha no próprio celular: ao fim de cada vez, cada um toca em **Próximo**
    (ou toca no cartão de alguém para destacá-lo). Isso muda só aquele aparelho, então ninguém pula a vez de ninguém.
    Se o host usar **Passar a vez** / **Dar a vez** no painel, todos os celulares se ajustam sozinhos.
+   Na própria vez, o jogador anota as perguntas que fez (✔ Sim / ✘ Não / ? Talvez), vê um resumo
+   ("Eu sou… / Eu não sou…") e um campo de palpite. As anotações ficam **só no celular dele** e recomeçam a cada sorteio;
+   fora da vez, ficam no botão **📝 Minhas perguntas**.
 6. **Sortear novamente só alguns**: durante a partida, marque um ou mais participantes (ou use
    **Sortear de novo** na linha da pessoa). Só eles recebem personagem novo, diferente do anterior e dos
    que estão em jogo; os demais continuam iguais. Dá para adicionar alguém no meio da partida e sortear só para essa pessoa.

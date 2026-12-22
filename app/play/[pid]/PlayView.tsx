@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
+import Notes, { useNotes } from "./Notes";
 
 export type PlayerData = {
   me: { id: string; name: string; position: number };
@@ -60,6 +61,8 @@ export default function PlayView({ data }: { data: PlayerData }) {
   const turnIdx = playing ? seats.findIndex((s) => s.id === (localTurn ?? serverTurn)) : -1;
   const turn = turnIdx >= 0 ? seats[turnIdx] : null;
   const myTurn = turn?.isMe ?? false;
+  const notes = useNotes(me.id, room.round);
+  const [showNotes, setShowNotes] = useState(false);
   const step = (d: 1 | -1) => turnIdx >= 0 && goTo(seats[(turnIdx + d + seats.length) % seats.length].id);
 
   return (
@@ -78,15 +81,24 @@ export default function PlayView({ data }: { data: PlayerData }) {
         <section key={turn.id} className={`spotlight ${myTurn ? "mine" : ""}`} style={{ ["--c" as string]: turn.color }} aria-live="polite">
           <div className="spot-number">{turnIdx + 1}</div>
           <p className="spot-label">{myTurn ? "É a sua vez!" : "Vez de"}</p>
-          {myTurn ? <div className="mystery-card big">?</div> : <Avatar name={turn.character ?? turn.name} url={turn.image_url} size={132} color={turn.color} />}
+          {!myTurn && <Avatar name={turn.character ?? turn.name} url={turn.image_url} size={132} color={turn.color} />}
           <h2 className="spot-name">{turn.name}</h2>
           {myTurn
-            ? <p className="spot-character muted">Faça suas perguntas para descobrir quem você é.</p>
+            ? <><p className="muted" style={{ margin: "0 0 .3rem" }}>Pergunte aos outros e anote as respostas.</p><Notes notes={notes} myTurn /></>
             : <p className="spot-character">{turn.character ?? "sem personagem"}</p>}
           <div className="row spot-nav">
             <button className="btn" onClick={() => step(-1)} aria-label="Vez anterior">‹ Anterior</button>
             <button className="btn primary big" onClick={() => step(1)}>Próximo ➜</button>
           </div>
+        </section>
+      )}
+
+      {playing && !myTurn && (
+        <section className="notes-box">
+          <button className="btn notes-toggle" onClick={() => setShowNotes((v) => !v)} aria-expanded={showNotes}>
+            📝 Minhas perguntas ({notes.data.qs.length}) {showNotes ? "▲" : "▼"}
+          </button>
+          {showNotes && <Notes notes={notes} myTurn={false} />}
         </section>
       )}
 
