@@ -68,8 +68,9 @@ reforçadas **no servidor**; o navegador nunca recebe a identidade do próprio j
    1. `supabase/migrations/20261204000001_schema.sql`
    2. `supabase/seed.sql` (12 categorias iniciais + cerca de 300 personagens no modo surpresa)
    3. `supabase/migrations/20261208000001_turns_redraw_photos.sql` (ordem/vez, re-sorteio parcial, fotos)
+   4. `supabase/migrations/20261222000001_notes_reset.sql` (anotações zeram quando o jogador recebe personagem novo)
 
-   **Já tem o projeto publicado?** Rode só o arquivo 3 no SQL Editor (ele não apaga dados).
+   **Já tem o projeto publicado?** Rode no SQL Editor só os arquivos que ainda não rodou (eles não apagam dados).
 
    Alternativa com a CLI: `supabase link --project-ref <ref>` e `supabase db push`, depois rode o seed.
 3. **Authentication → Sign In / Providers**: mantenha *Email* habilitado e **desative "Allow new users to sign up"**
@@ -135,7 +136,8 @@ npm run dev
    (ou toca no cartão de alguém para destacá-lo). Isso muda só aquele aparelho, então ninguém pula a vez de ninguém.
    Se o host usar **Passar a vez** / **Dar a vez** no painel, todos os celulares se ajustam sozinhos.
    Na própria vez, o jogador anota as perguntas que fez (✔ Sim / ✘ Não / ? Talvez), vê um resumo
-   ("Eu sou… / Eu não sou…") e um campo de palpite. As anotações ficam **só no celular dele** e recomeçam a cada sorteio;
+   ("Eu sou… / Eu não sou…") e um campo de palpite. As anotações ficam **só no celular dele** e recomeçam sempre que ele recebe um personagem novo
+   (novo sorteio ou "Sortear novamente" para ele);
    fora da vez, ficam no botão **📝 Minhas perguntas**.
 6. **Sortear novamente só alguns**: durante a partida, marque um ou mais participantes (ou use
    **Sortear de novo** na linha da pessoa). Só eles recebem personagem novo, diferente do anterior e dos

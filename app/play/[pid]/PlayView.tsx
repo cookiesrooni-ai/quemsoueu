@@ -6,7 +6,7 @@ import Avatar from "@/components/Avatar";
 import Notes, { useNotes } from "./Notes";
 
 export type PlayerData = {
-  me: { id: string; name: string; position: number };
+  me: { id: string; name: string; position: number; drawn_at?: string | null };
   room: { name: string; status: "lobby" | "playing" | "finished"; round: number; category: string | null;
           turn_participant_id: string | null };
   others: { id: string; name: string; position: number; character: string | null; image_url: string | null }[];
@@ -61,7 +61,9 @@ export default function PlayView({ data }: { data: PlayerData }) {
   const turnIdx = playing ? seats.findIndex((s) => s.id === (localTurn ?? serverTurn)) : -1;
   const turn = turnIdx >= 0 ? seats[turnIdx] : null;
   const myTurn = turn?.isMe ?? false;
-  const notes = useNotes(me.id, room.round);
+  // anotações recomeçam quando ESTE jogador recebe um personagem novo
+  // (novo sorteio ou re-sorteio só dele); sem a migração 3, por rodada.
+  const notes = useNotes(me.id, me.drawn_at ? `${room.round}_${me.drawn_at}` : String(room.round));
   const [showNotes, setShowNotes] = useState(false);
   const step = (d: 1 | -1) => turnIdx >= 0 && goTo(seats[(turnIdx + d + seats.length) % seats.length].id);
 

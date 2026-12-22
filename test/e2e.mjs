@@ -305,7 +305,16 @@ try {
     assert.ok(!contains(await players.Host.page.content(), assigned[players.Host.id]));
   });
 
+  const notesCount = (pg) => pg.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("qse_notes_"))
+    .reduce((n, k) => n + (JSON.parse(localStorage.getItem(k)).qs?.length ?? 0), 0));
   await check("re-sorteio parcial: só a Ana troca, os outros mantêm", async () => {
+    // Ana anota uma pergunta fora da vez
+    await players.Ana.page.getByRole("button", { name: /Minhas perguntas/ }).click();
+    await players.Ana.page.fill("input[aria-label='Nova pergunta']", "Sou cantora?");
+    await players.Ana.page.getByRole("button", { name: "✘ Não" }).click();
+    assert.equal(await notesCount(players.Ana.page), 1);
+    const carlaNotes = await notesCount(players.Carla.page);
+    assert.ok(carlaNotes > 0);
     await hp.goto(roomUrl);
     await hp.locator(".people li", { hasText: "Ana" }).getByRole("checkbox").check();
     await hp.getByRole("button", { name: /Sortear novamente \(1\)/ }).click();
@@ -321,6 +330,11 @@ try {
     assert.ok(!contains(await players.Ana.page.content(), now[players.Ana.id]));
     assert.ok(!contains(players.Ana.all(), now[players.Ana.id]));
     assert.ok(!players.Ana.all().includes(photoUrl(now[players.Ana.id])));
+    // personagem novo -> anotações da Ana zeram; as da Carla continuam
+    await players.Ana.page.getByRole("button", { name: "📝 Minhas perguntas (0) ▼" }).waitFor({ timeout: 10000 });
+    assert.equal(await notesCount(players.Ana.page), 0);
+    await players.Carla.page.reload();
+    assert.equal(await notesCount(players.Carla.page), carlaNotes);
   });
 
   await check("host passa a vez pelo painel → todos os aparelhos sincronizam", async () => {

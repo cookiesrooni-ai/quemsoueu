@@ -23,17 +23,24 @@ function short(text: string) {
   return (m ? m[4] : t).trim();
 }
 
-export function useNotes(meId: string, round: number) {
-  const key = `qse_notes_${meId}_${round}`;
+export function useNotes(meId: string, version: string) {
+  const key = `qse_notes_${meId}_${version}`;
   const [data, setData] = useState<Saved>({ qs: [], guess: "", vez: 0, inTurn: false });
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
+    let next: Saved = { qs: [], guess: "", vez: 0, inTurn: false };
     try {
       const s = JSON.parse(localStorage.getItem(key) ?? "null");
-      if (s && Array.isArray(s.qs)) setData({ qs: s.qs, guess: s.guess ?? "", vez: s.vez ?? 0, inTurn: !!s.inTurn });
+      if (s && Array.isArray(s.qs)) next = { qs: s.qs, guess: s.guess ?? "", vez: s.vez ?? 0, inTurn: !!s.inTurn };
+      // apaga anotações de personagens anteriores deste jogador
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(`qse_notes_${meId}_`) && k !== key) localStorage.removeItem(k);
+      }
     } catch {}
+    setData(next); // troca de personagem com a página aberta: zera na hora
     setLoaded(true);
-  }, [key]);
+  }, [key, meId]);
   function update(f: (d: Saved) => Saved) {
     setData((d) => {
       const n = f(d);

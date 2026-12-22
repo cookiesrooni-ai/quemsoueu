@@ -154,7 +154,8 @@ test("player_view: vê os outros, NUNCA a si mesmo", async () => {
     const v = await one(server("select public.player_view($1, $2)", [p.id, p.secret]));
     const raw = JSON.stringify(v);
     assert.equal(v.me.name, name);
-    assert.deepEqual(Object.keys(v.me).sort(), ["id", "name", "position"]);
+    assert.deepEqual(Object.keys(v.me).sort(), ["drawn_at", "id", "name", "position"]);
+    assert.ok(v.me.drawn_at, "drawn_at deveria vir preenchido com a partida em andamento");
     assert.equal(v.others.length, 3);
     assert.ok(!v.others.some((o) => o.id === p.id));
     assert.ok(!raw.includes(assigned[p.id]), `${name} viu a própria identidade!`);
@@ -277,9 +278,16 @@ test("re-sorteio parcial: só os escolhidos mudam, sem repetir personagens em jo
   await host("select public.admin_start_draw($1)", [room]);
   const get = async () => Object.fromEntries((await superPool.query(
     "select participant_id, c.name from assignments a join characters c on c.id=a.character_id where a.room_id=$1", [room])).rows.map((r) => [r.participant_id, r.name]));
+  const when = async () => Object.fromEntries((await superPool.query(
+    "select participant_id, created_at::text t from assignments where room_id=$1", [room])).rows.map((r) => [r.participant_id, r.t]));
   for (let i = 0; i < 10; i++) {
     const before = await get();
+    const tBefore = await when();
     const r = await one(host("select public.admin_redraw($1, $2)", [room, [ids[1]]]));
+    const tAfter = await when();
+    // drawn_at (usado para zerar as anotações) muda só para quem foi re-sorteado
+    assert.notEqual(tAfter[ids[1]], tBefore[ids[1]]);
+    assert.equal(tAfter[ids[0]], tBefore[ids[0]]);
     assert.deepEqual(Object.keys(r), ["assigned"]);
     const after = await get();
     assert.equal(after[ids[0]], before[ids[0]]);
