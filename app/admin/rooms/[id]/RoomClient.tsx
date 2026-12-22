@@ -8,7 +8,7 @@ import { MODE_LABEL, STATUS_LABEL } from "@/lib/labels";
 
 type Participant = {
   id: string; name: string; position: number; link_token: string | null; claimed: boolean; revoked: boolean;
-  last_seen_at: string | null; has_character: boolean;
+  last_seen_at: string | null; has_character: boolean; score: number; won_place: number | null;
 };
 export type RoomData = {
   room: { id: string; name: string; status: "lobby" | "playing" | "finished"; category_mode: string;
@@ -46,6 +46,14 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
   const [selected, setSelected] = useState<string[]>([]);
   const ids = data.participants.map((p) => p.id);
   const sel = selected.filter((id) => ids.includes(id));
+  const MEDAL = ["🥇", "🥈", "🥉"];
+  const medal = (n: number) => MEDAL[n - 1] ?? "✔";
+  const scored = data.participants.some((p) => p.score > 0);
+  async function newGame() {
+    if (!confirm("Começar uma nova partida? Todos recebem personagens novos e o placar continua somando.")) return;
+    if (!(await run("admin_restart_room", { p_room: roomId }))) return;
+    await run("admin_start_draw", { p_room: roomId }, "Nova partida sorteada! O placar continua somando.");
+  }
   const turnName = data.participants.find((p) => p.id === r.turn_participant_id)?.name;
 
   async function move(i: number, d: -1 | 1) {
@@ -135,6 +143,9 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
             </button>
           )}
           {!lobby && (
+            <button className="btn primary" disabled={busy || data.participants.length < 2} onClick={newGame}>↺ Nova partida</button>
+          )}
+          {!lobby && (
             <button className="btn" disabled={busy}
               onClick={() => confirm("Reiniciar? O sorteio atual será apagado e a sala volta para o lobby (links continuam válidos).") &&
                 run("admin_restart_room", { p_room: roomId }, "Partida reiniciada. Faça um novo sorteio quando quiser.")}>
@@ -199,12 +210,22 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
                   <span className={`dot ${online(p) ? "on" : p.claimed ? "idle" : ""}`} />
                   <strong>{p.name}</strong>
                   {playing && r.turn_participant_id === p.id && <span className="turn-badge">VEZ</span>}
+                  {(p.score > 0 || !lobby) && <span className="muted small-text">· {p.score} pt{p.score === 1 ? "" : "s"}</span>}
                   <span className="muted small-text">
                     {p.revoked ? "link revogado" : p.claimed ? (online(p) ? "conectado" : "entrou") : "link não aberto"}
                     {!lobby && (p.has_character ? " · personagem sorteado" : " · sem personagem")}
                   </span>
                 </div>
                 <div className="row wrap">
+                  {playing && p.has_character && (p.won_place
+                    ? <button className="btn small won-btn" disabled={busy} title="Desfazer acerto"
+                        onClick={() => confirm(`Desfazer o acerto de ${p.name}?`) && run("admin_undo_win", { p_room: roomId, p_participant: p.id })}>
+                        {medal(p.won_place)} Acertou · desfazer
+                      </button>
+                    : <button className="btn small win-btn" disabled={busy}
+                        onClick={() => run("admin_mark_win", { p_room: roomId, p_participant: p.id }, `🏆 ${p.name} acertou!`)}>
+                        🏆 Acertou!
+                      </button>)}
                   {r.status !== "finished" && (
                     <span className="order-btns">
                       <button className="btn small ghost" aria-label={`Subir ${p.name}`} disabled={busy || i === 0} onClick={() => move(i, -1)}>↑</button>
@@ -239,6 +260,16 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
               </li>
             ))}
           </ul>
+          {(!lobby || scored) && (
+            <div className="row wrap between score-rules">
+              <span className="muted small-text">🏆 Pontos: 1º a acertar 3 · 2º 2 · demais 1 (soma todas as partidas)</span>
+              {scored && (
+                <button className="btn small ghost" disabled={busy}
+                  onClick={() => confirm("Zerar o placar da sala? Os pontos de todas as partidas serão apagados.") &&
+                    run("admin_reset_scores", { p_room: roomId }, "Placar zerado.")}>Zerar placar</button>
+              )}
+            </div>
+          )}
           {!data.participants.length && <p className="muted">Adicione os jogadores (inclusive você, se for jogar). Use ↑ ↓ para definir a ordem das vezes.</p>}
         </section>
 

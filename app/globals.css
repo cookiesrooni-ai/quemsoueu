@@ -310,3 +310,27 @@ fieldset:disabled { opacity: .6; }
 .guess input { flex: 1; }
 .notes-box { display: flex; flex-direction: column; gap: .6rem; }
 .notes-toggle { align-self: center; }
+
+/* ---------- placar ---------- */
+.win-banner { border-radius: 16px; padding: .8rem; text-align: center; display: flex; flex-direction: column; gap: .15rem;
+  background: linear-gradient(135deg, rgba(255,204,77,.25), rgba(255,93,143,.2)); border: 2px solid #ffcc4d; animation: pop .35s ease-out; }
+.win-banner b { font-size: 1.25rem; }
+.win-banner span { color: var(--muted); font-size: .9rem; }
+.win-banner strong { color: var(--text); }
+.me-won { display: flex; gap: .8rem; align-items: center; padding: .8rem 1rem; border-radius: var(--radius);
+  background: rgba(77,212,172,.12); border: 1px solid rgba(77,212,172,.45); }
+.me-won .big-medal { font-size: 2.6rem; }
+.board { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: .9rem; display: flex; flex-direction: column; gap: .45rem; }
+.board h3 { margin: 0 0 .2rem; display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.board h3 small { color: var(--muted); font-weight: 600; font-size: .75rem; }
+.rk { display: grid; grid-template-columns: 34px 1fr auto auto; gap: .5rem; align-items: center; padding: .45rem .55rem; border-radius: 12px; background: rgba(255,255,255,.05); }
+.rk.me { outline: 2px dashed rgba(255,255,255,.25); }
+.rk .pos { font-size: 1.25rem; text-align: center; font-weight: 900; }
+.rk .nm { font-weight: 800; word-break: break-word; }
+.rk .rd { font-size: .75rem; color: var(--ok); font-weight: 800; }
+.rk .pts { font-weight: 900; font-size: 1.15rem; min-width: 52px; text-align: right; }
+.rk .pts small { font-size: .65rem; color: var(--muted); font-weight: 700; margin-left: 2px; }
+.player-card .medal { position: absolute; top: .35rem; right: .5rem; font-size: 1.3rem; }
+.win-btn { background: linear-gradient(180deg, #ffd666, #ffb627); color: #2a1650; border-color: transparent; font-weight: 900; }
+.won-btn { background: rgba(77,212,172,.15); border-color: #4dd4ac; color: #4dd4ac; font-weight: 900; }
+.score-rules { margin-top: .4rem; }

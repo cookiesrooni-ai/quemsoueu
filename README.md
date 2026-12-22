@@ -69,6 +69,7 @@ reforçadas **no servidor**; o navegador nunca recebe a identidade do próprio j
    2. `supabase/seed.sql` (12 categorias iniciais + cerca de 300 personagens no modo surpresa)
    3. `supabase/migrations/20261208000001_turns_redraw_photos.sql` (ordem/vez, re-sorteio parcial, fotos)
    4. `supabase/migrations/20261222000001_notes_reset.sql` (anotações zeram quando o jogador recebe personagem novo)
+   5. `supabase/migrations/20261222000002_scores.sql` (placar da sala)
 
    **Já tem o projeto publicado?** Rode no SQL Editor só os arquivos que ainda não rodou (eles não apagam dados).
 
@@ -142,7 +143,11 @@ npm run dev
 6. **Sortear novamente só alguns**: durante a partida, marque um ou mais participantes (ou use
    **Sortear de novo** na linha da pessoa). Só eles recebem personagem novo, diferente do anterior e dos
    que estão em jogo; os demais continuam iguais. Dá para adicionar alguém no meio da partida e sortear só para essa pessoa.
-7. **Encerrar partida** ao final. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
+7. **Placar:** quando alguém descobre o próprio personagem, o host toca em **🏆 Acertou!** na linha da pessoa
+   (1º a acertar = 3 pontos, 2º = 2, demais = 1; **desfazer** corrige engano). Todos veem o aviso, as medalhas e o
+   **Placar da sala**, que soma todas as partidas. Só quem acertou passa a ver o próprio personagem ("você era…").
+   **↺ Nova partida** sorteia personagens novos para todos mantendo o placar; **Zerar placar** recomeça a contagem.
+8. **Encerrar partida** ao final. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
 
 Se alguém trocar de celular ou perder o acesso: **Novo link** (o aparelho antigo perde o acesso).
 Para tirar alguém: **Revogar** ou **Remover**.

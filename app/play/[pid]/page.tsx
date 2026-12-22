@@ -65,8 +65,11 @@ export default async function PlayPage({ params }: { params: Promise<{ pid: stri
     room: raw.room,
     others: raw.others.map((o) => ({
       id: o.id, name: o.name, position: o.position, character: o.character ?? null,
-      image_url: o.image_url ? o.image_url : null,
+      image_url: o.image_url ? o.image_url : null, won_place: o.won_place ?? null,
     })),
+    scores: raw.scores ?? [],
+    games: raw.games ?? 0,
+    last_win: raw.last_win ?? null,
   };
   return <PlayView data={data} />;
 }

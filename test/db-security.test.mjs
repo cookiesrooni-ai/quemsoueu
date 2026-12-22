@@ -37,7 +37,7 @@ const host = (sql, p) => as("authenticated", HOST, sql, p);
 const server = (sql, p) => as("service_role", null, sql, p);
 const one = async (pr) => Object.values((await pr).rows[0])[0];
 
-const TABLES = ["hosts", "categories", "characters", "rooms", "room_categories", "room_excluded_characters", "participants", "assignments"];
+const TABLES = ["hosts", "categories", "characters", "rooms", "room_categories", "room_excluded_characters", "participants", "assignments", "room_wins"];
 
 let roomId;
 const people = {}; // nome -> { id, token, secret }
@@ -154,7 +154,8 @@ test("player_view: vê os outros, NUNCA a si mesmo", async () => {
     const v = await one(server("select public.player_view($1, $2)", [p.id, p.secret]));
     const raw = JSON.stringify(v);
     assert.equal(v.me.name, name);
-    assert.deepEqual(Object.keys(v.me).sort(), ["drawn_at", "id", "name", "position"]);
+    assert.deepEqual(Object.keys(v.me).sort(), ["drawn_at", "id", "name", "position", "revealed", "won_place"]);
+    assert.equal(v.me.revealed, null);
     assert.ok(v.me.drawn_at, "drawn_at deveria vir preenchido com a partida em andamento");
     assert.equal(v.others.length, 3);
     assert.ok(!v.others.some((o) => o.id === p.id));
@@ -395,4 +396,72 @@ test("fotos: só imagens do Wikimedia via servidor; host define manualmente; pr�
   }
   const roomJson = JSON.stringify(await one(host("select public.admin_get_room($1)", [room])));
   assert.ok(!roomJson.includes("upload.wikimedia") && !roomJson.includes("example.com"));
+});
+
+test("placar: 3/2/1 pontos, desfazer renumera, soma entre partidas e só revela ao vencedor", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Placar', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"]]);
+  const room = await one(host("select (public.admin_create_room('Placar', 'selected', $1, 10))->>'id'", [[cat]]));
+  const p = {};
+  for (const n of ["A", "B", "C", "D"]) {
+    const r = await one(host("select public.admin_add_participant($1, $2)", [room, n]));
+    const c = await one(server("select public.player_claim($1)", [r.link_token]));
+    p[n] = { id: r.id, secret: c.session_secret };
+  }
+  const view = (x) => one(server("select public.player_view($1, $2)", [x.id, x.secret]));
+  const charOf = async (x) => (await superPool.query("select c.name from assignments a join characters c on c.id=a.character_id where participant_id=$1", [x.id])).rows[0]?.name;
+
+  await assert.rejects(host("select public.admin_mark_win($1, $2)", [room, p.A.id]), /não está em andamento/);
+  await host("select public.admin_start_draw($1)", [room]);
+  // ninguém além do host marca acerto
+  await assert.rejects(as("anon", null, "select public.admin_mark_win($1, $2)", [room, p.A.id]), /permission denied/);
+  await assert.rejects(as("authenticated", OTHER_USER, "select public.admin_mark_win($1, $2)", [room, p.A.id]));
+  await assert.rejects(server("select public.admin_mark_win($1, $2)", [room, p.A.id]));
+
+  const aChar = await charOf(p.A);
+  assert.deepEqual(await one(host("select public.admin_mark_win($1, $2)", [room, p.B.id])), { place: 1, points: 3 });
+  assert.deepEqual(await one(host("select public.admin_mark_win($1, $2)", [room, p.A.id])), { place: 2, points: 2 });
+  assert.deepEqual(await one(host("select public.admin_mark_win($1, $2)", [room, p.C.id])), { place: 3, points: 1 });
+  await assert.rejects(host("select public.admin_mark_win($1, $2)", [room, p.A.id]), /já acertou/);
+
+  // vencedor vê o próprio personagem; quem não acertou, não
+  let va = await view(p.A);
+  assert.equal(va.me.revealed, aChar);
+  assert.equal(va.me.won_place, 2);
+  const vd = await view(p.D);
+  assert.equal(vd.me.revealed, null);
+  assert.ok(!JSON.stringify(vd).includes(`"${await charOf(p.D)}"`), "D viu o próprio personagem");
+  assert.equal(vd.last_win.name, "C");
+
+  // painel do host: pontos, mas nenhum personagem
+  const room1 = await one(host("select public.admin_get_room($1)", [room]));
+  assert.deepEqual(room1.participants.map((x) => [x.name, x.score, x.won_place]), [["A", 2, 2], ["B", 3, 1], ["C", 1, 3], ["D", 0, null]]);
+  for (const x of Object.values(p)) assert.ok(!JSON.stringify(room1).includes(`"${await charOf(x)}"`));
+
+  // desfazer o 1º: A vira 1º (3 pts), C vira 2º (2 pts)
+  await host("select public.admin_undo_win($1, $2)", [room, p.B.id]);
+  const s1 = Object.fromEntries((await view(p.D)).scores.map((x) => [x.name, x.total]));
+  assert.deepEqual(s1, { A: 3, B: 0, C: 2, D: 0 });
+
+  // re-sorteio do vencedor A: continua "revelado" o personagem com que ACERTOU, nunca o novo
+  await host("select public.admin_redraw($1, $2)", [room, [p.A.id]]);
+  const novo = await charOf(p.A);
+  assert.notEqual(novo, aChar);
+  va = await view(p.A);
+  assert.equal(va.me.revealed, aChar);
+  assert.ok(!JSON.stringify(va).includes(`"${novo}"`), "A viu o personagem novo");
+  assert.ok(!JSON.stringify(await view(p.A)).includes(`"${novo}"`));
+
+  // nova partida: medalhas zeram, total soma
+  await host("select public.admin_restart_room($1)", [room]);
+  await host("select public.admin_start_draw($1)", [room]);
+  await host("select public.admin_mark_win($1, $2)", [room, p.D.id]);
+  const v2 = await view(p.A);
+  assert.equal(v2.me.won_place, null);
+  assert.equal(v2.me.revealed, null);
+  assert.equal(v2.games, 2);
+  assert.deepEqual(Object.fromEntries(v2.scores.map((x) => [x.name, x.total])), { A: 3, B: 0, C: 2, D: 3 });
+
+  await host("select public.admin_reset_scores($1)", [room]);
+  assert.ok((await view(p.A)).scores.every((x) => x.total === 0));
 });

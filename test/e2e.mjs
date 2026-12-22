@@ -337,6 +337,28 @@ try {
     assert.equal(await notesCount(players.Carla.page), carlaNotes);
   });
 
+  await check("placar: host marca acertos, todos veem; só o vencedor vê o próprio personagem", async () => {
+    await hp.goto(roomUrl);
+    await hp.locator(".people li", { hasText: "Bruno" }).getByRole("button", { name: "🏆 Acertou!" }).click();
+    await hp.getByText("🏆 Bruno acertou!").waitFor();
+    await hp.locator(".people li", { hasText: "Carla" }).getByRole("button", { name: "🏆 Acertou!" }).click();
+    await hp.locator(".people li", { hasText: "Carla" }).getByRole("button", { name: /Acertou · desfazer/ }).waitFor();
+    await hp.screenshot({ path: `${SHOTS}/06c-sala-placar.png` });
+    // Bruno (1º) vê o banner e o próprio personagem
+    await players.Bruno.page.reload();
+    await players.Bruno.page.getByText(`você era ${assigned[players.Bruno.id]}`).first().waitFor();
+    await players.Bruno.page.screenshot({ path: `${SHOTS}/07e-placar-vencedor.png`, fullPage: true });
+    // Ana (não acertou) vê o placar e as medalhas, mas não o próprio personagem
+    await players.Ana.page.reload();
+    await players.Ana.page.locator(".board .rk", { hasText: "Bruno" }).locator(".pts", { hasText: /^3pts$/ }).waitFor();
+    await players.Ana.page.locator(".board .rk", { hasText: "Carla" }).locator(".pts", { hasText: /^2pts$/ }).waitFor();
+    await players.Ana.page.screenshot({ path: `${SHOTS}/07f-placar-jogador.png`, fullPage: true });
+    assert.ok(!contains(await players.Ana.page.content(), assigned[players.Ana.id]));
+    assert.ok(!contains(players.Ana.all(), assigned[players.Ana.id]), "Ana recebeu o próprio personagem");
+    const pts = (await db.query("select sum(points)::int s from room_wins")).rows[0].s;
+    assert.equal(pts, 5);
+  });
+
   await check("host passa a vez pelo painel → todos os aparelhos sincronizam", async () => {
     await hp.getByRole("button", { name: /Passar a vez/ }).click();
     await hp.locator(".people li", { hasText: "Host" }).locator(".turn-badge").waitFor();
