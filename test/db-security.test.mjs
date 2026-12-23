@@ -637,3 +637,58 @@ test("online chat: feed respeita a privacidade e 'sem limite' não passa a vez",
     throw new Error("limitado a 20");
   }), /limitado a 20/);
 });
+
+test("online: a partida só acaba quando o ÚLTIMO acerta", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Ultimo', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["Lionel Messi", "Harry Potter", "Anitta"]]);
+  const room = await one(host("select (public.admin_create_room('Ult', 'selected', $1, 10))->>'id'", [[cat]]));
+  await host("select public.admin_set_play_mode($1, 'online', 30)", [room]);
+  const p = {};
+  for (const n of ["A", "B", "C"]) {
+    const r = await one(host("select public.admin_add_participant($1, $2)", [room, n]));
+    const c = await one(server("select public.player_claim($1)", [r.link_token]));
+    p[n] = { id: r.id, secret: c.session_secret };
+  }
+  const call = (fn, x, ...args) => server(`select public.${fn}($1, $2${args.map((_, i) => `, $${i + 3}`).join("")})`, [x.id, x.secret, ...args]);
+  const view = async (x) => one(server("select public.player_view($1, $2)", [x.id, x.secret]));
+  const charOf = async (x) => (await superPool.query("select c.name from assignments a join characters c on c.id=a.character_id where participant_id=$1", [x.id])).rows[0].name;
+  const turn = async () => (await superPool.query("select turn_participant_id t, turn_seq s from rooms where id=$1", [room])).rows[0];
+  const winGuess = async (x, voters) => {
+    await call("player_guess", x, await charOf(x));
+    const gid = (await view(voters[0])).online.guess.id;
+    for (const v of voters) await call("player_vote_guess", v, gid, true);
+  };
+  await host("select public.admin_start_draw($1)", [room]);
+  await winGuess(p.A, [p.B, p.C]);           // A acerta -> vez do B
+  assert.equal((await turn()).t, p.B.id);
+  await winGuess(p.B, [p.A, p.C]);           // B acerta -> só sobra C
+  assert.equal((await turn()).t, p.C.id);
+
+  // C pergunta e passa a vez: continua com C, numa vez NOVA (pode perguntar de novo)
+  await call("player_ask", p.C, "Sou cantora?");
+  const s1 = (await turn()).s;
+  await call("player_online_pass", p.C);
+  let t = await turn();
+  assert.equal(t.t, p.C.id, "a vez sumiu com o último jogador ainda sem acertar");
+  assert.ok(t.s > s1);
+  await call("player_ask", p.C, "Sou brasileira?");
+  const qid = (await view(p.C)).online.question.id;
+  await call("player_answer", p.A, qid, "s");  // quem já acertou continua respondendo
+
+  // tempo esgotado: idem
+  await superPool.query("update rooms set turn_started_at = now() - interval '31 seconds' where id=$1", [room]);
+  await view(p.A);
+  t = await turn();
+  assert.equal(t.t, p.C.id);
+
+  // sala que travou sem vez (versão antiga) volta sozinha
+  await superPool.query("update rooms set turn_participant_id = null where id=$1", [room]);
+  await view(p.A);
+  assert.equal((await turn()).t, p.C.id);
+
+  // C acerta: aí sim acabou
+  await call("player_online_pass", p.C);
+  await winGuess(p.C, [p.A, p.B]);
+  assert.equal((await turn()).t, null);
+  assert.equal((await superPool.query("select count(*)::int n from room_wins where room_id=$1", [room])).rows[0].n, 3);
+});

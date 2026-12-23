@@ -72,6 +72,7 @@ reforçadas **no servidor**; o navegador nunca recebe a identidade do próprio j
    5. `supabase/migrations/20261222000002_scores.sql` (placar da sala)
    6. `supabase/migrations/20261223000001_online_mode.sql` (modo Online)
    7. `supabase/migrations/20261224000001_online_chat.sql` (modo Online em formato de conversa; só acrescenta)
+   8. `supabase/migrations/20261224000002_online_last_player.sql` (Online: a partida só acaba quando o último acerta)
 
    **Já tem o projeto publicado?** Rode no SQL Editor só os arquivos que ainda não rodou (eles não apagam dados).
 
