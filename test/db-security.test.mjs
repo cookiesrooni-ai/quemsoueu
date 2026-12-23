@@ -692,3 +692,45 @@ test("online: a partida só acaba quando o ÚLTIMO acerta", async () => {
   assert.equal((await turn()).t, null);
   assert.equal((await superPool.query("select count(*)::int n from room_wins where room_id=$1", [room])).rows[0].n, 3);
 });
+
+test("online: pergunta sem resposta segura a vez; com resposta, o tempo passa a vez", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Espera', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["Lionel Messi", "Harry Potter", "Anitta"]]);
+  const room = await one(host("select (public.admin_create_room('Esp', 'selected', $1, 10))->>'id'", [[cat]]));
+  await host("select public.admin_set_play_mode($1, 'online', 30)", [room]);
+  const p = {};
+  for (const n of ["A", "B", "C"]) {
+    const r = await one(host("select public.admin_add_participant($1, $2)", [room, n]));
+    const c = await one(server("select public.player_claim($1)", [r.link_token]));
+    p[n] = { id: r.id, secret: c.session_secret };
+  }
+  const call = (fn, x, ...args) => server(`select public.${fn}($1, $2${args.map((_, i) => `, $${i + 3}`).join("")})`, [x.id, x.secret, ...args]);
+  const view = async (x) => one(server("select public.player_view($1, $2)", [x.id, x.secret]));
+  const turn = async () => (await superPool.query("select turn_participant_id t, turn_seq s, turn_started_at > now() - interval '5 seconds' fresh from rooms where id=$1", [room])).rows[0];
+  const expire = () => superPool.query("update rooms set turn_started_at = now() - interval '31 seconds' where id=$1", [room]);
+  await host("select public.admin_start_draw($1)", [room]);
+
+  await call("player_ask", p.A, "Sou homem?");
+  const seq = (await turn()).s;
+  await expire();
+  await view(p.B);
+  let t = await turn();
+  assert.equal(t.t, p.A.id, "a vez passou sem ninguém responder");
+  assert.equal(t.s, seq, "a pergunta deveria continuar aberta");
+  assert.equal(t.fresh, true, "o relógio deveria recomeçar");
+  // a pergunta continua aberta e respondível
+  const qid = (await view(p.B)).online.question.id;
+  await call("player_answer", p.B, qid, "s");
+  await expire();
+  await view(p.B);
+  assert.equal((await turn()).t, p.B.id, "com resposta, o tempo esgotado passa a vez");
+
+  // sem pergunta nenhuma: o tempo passa a vez normalmente
+  await expire();
+  await view(p.A);
+  assert.equal((await turn()).t, p.C.id);
+  // e a pessoa pode passar manualmente mesmo sem resposta
+  await call("player_ask", p.C, "Sou real?");
+  await call("player_online_pass", p.C);
+  assert.equal((await turn()).t, p.A.id);
+});

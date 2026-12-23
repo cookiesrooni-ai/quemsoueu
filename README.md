@@ -73,6 +73,7 @@ reforçadas **no servidor**; o navegador nunca recebe a identidade do próprio j
    6. `supabase/migrations/20261223000001_online_mode.sql` (modo Online)
    7. `supabase/migrations/20261224000001_online_chat.sql` (modo Online em formato de conversa; só acrescenta)
    8. `supabase/migrations/20261224000002_online_last_player.sql` (Online: a partida só acaba quando o último acerta)
+   9. `supabase/migrations/20261224000003_online_wait_answer.sql` (Online: pergunta sem resposta segura a vez)
 
    **Já tem o projeto publicado?** Rode no SQL Editor só os arquivos que ainda não rodou (eles não apagam dados).
 
@@ -169,7 +170,8 @@ ou **🌐 Online** (cada um no seu celular) e o tempo de cada vez (padrão 1min3
   perguntou (toque para ampliar). Nas suas perguntas aparece quem respondeu o quê; nas dos outros, só a sua resposta.
 - **📋 Minha ficha**: as suas perguntas respondidas viram pistas (✔ Sou / ✘ Não sou / ? Talvez), corrigíveis com um
   toque (as correções ficam no aparelho).
-- Tempo da vez pode ser "Sem limite".
+- Tempo da vez pode ser "Sem limite". Se o tempo acaba e ninguém respondeu a pergunta da vez, o relógio recomeça
+  e a vez continua com quem perguntou (até alguém responder ou a pessoa tocar em "Passar a vez").
 - Checkpoint da versão anterior: branch `checkpoint-antes-chat-online`. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
 
 Se alguém trocar de celular ou perder o acesso: **Novo link** (o aparelho antigo perde o acesso).

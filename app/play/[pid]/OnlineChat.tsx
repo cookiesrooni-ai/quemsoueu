@@ -231,7 +231,9 @@ export default function OnlineChat({ data: initial }: { data: PlayerData }) {
         {turn && !myTurn ? <Photo s={turn} size={44} /> : <span className="avatar initials o-me" style={{ width: 44, height: 44 }}>?</span>}
         <div className="who">
           {!turn ? <>Todos acertaram! 🎉<small>aguarde o host começar outra partida</small></>
-            : myTurn ? <>Sua vez, {me.name}<small>{st.action_done ? "aguardando os outros" : "pergunte ou dê um palpite"}{next && next.id !== turn.id && ` · depois: ${next.isMe ? "você" : next.name}`}</small></>
+            : myTurn ? <>Sua vez, {me.name}<small>{!st.action_done ? "pergunte ou dê um palpite"
+              : st.question?.results && st.question.results.answered === 0 ? "sem respostas ainda: o tempo recomeça até alguém responder"
+              : "aguardando os outros"}{next && next.id !== turn.id && ` · depois: ${next.isMe ? "você" : next.name}`}</small></>
             : <>{turn.name} é <span style={{ color: turn.color }}>{turn.character ?? "?"}</span><small>só {turn.name} não sabe · toque na foto</small></>}
         </div>
         {turn && <Clock st={st} />}
