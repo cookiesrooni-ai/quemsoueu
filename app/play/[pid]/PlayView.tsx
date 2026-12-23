@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
 import Notes, { useNotes } from "./Notes";
-import { AnswerBox, GuessCard, History, MyTurn, Timer, type OnlineState } from "./Online";
+import type { OnlineState } from "./Online";
+import OnlineChat from "./OnlineChat";
 
 export type PlayerData = {
   me: { id: string; name: string; position: number; drawn_at?: string | null;
@@ -26,6 +27,12 @@ const PALETTE = ["#ff6b6b", "#ffb84d", "#4dd4ac", "#5ab0ff", "#b388ff", "#ff7eb6
 type Seat = { id: string; name: string; character: string | null; image_url: string | null; isMe: boolean; color: string; won: number | null };
 
 export default function PlayView({ data }: { data: PlayerData }) {
+  // Modo ONLINE em andamento: conversa. Lobby, Offline e fim: tela clássica.
+  if (data.room.play_mode === "online" && data.room.status === "playing" && data.online) return <OnlineChat data={data} />;
+  return <ClassicView data={data} />;
+}
+
+function ClassicView({ data }: { data: PlayerData }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [updatedAt, setUpdatedAt] = useState(() => new Date());
@@ -72,7 +79,6 @@ export default function PlayView({ data }: { data: PlayerData }) {
     try { localStorage.setItem(storeKey, JSON.stringify({ server: serverTurn, local: id })); } catch {}
   }
   // ONLINE: a vez é única para todos e controlada pelo servidor (tempo, "Passar a vez")
-  const st = isOnline && playing ? data.online ?? null : null;
   const turnIdx = playing ? seats.findIndex((s) => s.id === (isOnline ? serverTurn : localTurn ?? serverTurn)) : -1;
   const turn = turnIdx >= 0 ? seats[turnIdx] : null;
   const myTurn = turn?.isMe ?? false;
@@ -117,48 +123,7 @@ export default function PlayView({ data }: { data: PlayerData }) {
         </section>
       )}
 
-      {st && st.guess && <GuessCard pid={me.id} st={st} meId={me.id} onDone={refresh} />}
-
-      {st && turn && (
-        <section key={turn.id} className={`spotlight online ${myTurn ? "mine" : ""}`} style={{ ["--c" as string]: turn.color }} aria-live="polite">
-          {myTurn ? (
-            <>
-              <Timer st={st} />
-              <p className="spot-label">É a sua vez, {me.name}!</p>
-              <MyTurn key={st.turn_started_at} pid={me.id} st={st} onDone={refresh} />
-            </>
-          ) : (
-            <>
-              <div className="row between" style={{ width: "100%" }}>
-                <p className="spot-label" style={{ margin: 0 }}>Vez de {turn.name}</p>
-                <Timer st={st} />
-              </div>
-              <Avatar name={turn.character ?? turn.name} url={turn.image_url} size={132} color={turn.color} />
-              <p className="spot-character">{turn.character ?? "sem personagem"}</p>
-              <span className="mini">é o personagem de {turn.name} (só {turn.name} não sabe)</span>
-              <AnswerBox key={st.question?.id ?? "none"} pid={me.id} st={st} askerName={turn.name} onDone={refresh} />
-            </>
-          )}
-        </section>
-      )}
-
-      {st && !turn && (
-        <section className="spotlight online"><p className="spot-label">Todos já acertaram! 🎉</p>
-          <p className="muted">Aguarde o host começar uma nova partida.</p></section>
-      )}
-
-      {st && (
-        <section className="notes-box">
-          {myTurn ? <><h3 style={{ margin: ".2rem 0" }}>📝 Minhas perguntas</h3><History st={st} /></> : <>
-            <button className="btn notes-toggle" onClick={() => setShowNotes((v) => !v)} aria-expanded={showNotes}>
-              📝 Minhas perguntas ({st.history.length}) {showNotes ? "▲" : "▼"}
-            </button>
-            {showNotes && <History st={st} />}
-          </>}
-        </section>
-      )}
-
-      {!st && turn && (
+      {turn && (
         <section key={turn.id} className={`spotlight ${myTurn ? "mine" : ""}`} style={{ ["--c" as string]: turn.color }} aria-live="polite">
           <div className="spot-number">{turnIdx + 1}</div>
           <p className="spot-label">{myTurn ? "É a sua vez!" : "Vez de"}</p>
@@ -183,7 +148,7 @@ export default function PlayView({ data }: { data: PlayerData }) {
         </section>
       )}
 
-      {!turn && !st && (
+      {!turn && (
         <section className="me-card">
           <div className="mystery-card">?</div>
           <div>

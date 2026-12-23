@@ -518,7 +518,8 @@ test("online: vez, pergunta (só quem pergunta vê o resultado), palpite com mai
   const vb = await view(p.B);
   assert.equal(vb.online.question.results, null, "B viu o resultado da pergunta de A");
   assert.equal(vb.online.question.my_answer, "s");
-  assert.ok(!JSON.stringify(vb.online).includes('"t"'), "B viu a resposta de C");
+  assert.equal(vb.online.question.results, null, "B viu a resposta de C");
+  for (const f of vb.online.feed) assert.ok(f.who == null && f.t == null && f.n == null, "B viu respostas dos outros no feed");
   assert.ok(!JSON.stringify(va).includes(`"${await charOf(p.A)}"`), "A viu o próprio personagem");
 
   // passa a vez: pergunta antiga fica fechada
@@ -585,4 +586,54 @@ test("online: vez, pergunta (só quem pergunta vê o resultado), palpite com mai
   const ov = await one(server("select public.player_view($1, $2)", [o1.id, oc.session_secret]));
   assert.equal(ov.online, null);
   assert.equal(ov.room.play_mode, "offline");
+});
+
+test("online chat: feed respeita a privacidade e 'sem limite' não passa a vez", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Chat', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["Lionel Messi", "Harry Potter", "Anitta"]]);
+  const room = await one(host("select (public.admin_create_room('Chat', 'selected', $1, 10))->>'id'", [[cat]]));
+  await host("select public.admin_set_play_mode($1, 'online', 0)", [room]);
+  const p = {};
+  for (const n of ["A", "B", "C"]) {
+    const r = await one(host("select public.admin_add_participant($1, $2)", [room, n]));
+    const c = await one(server("select public.player_claim($1)", [r.link_token]));
+    p[n] = { id: r.id, secret: c.session_secret };
+  }
+  const call = (fn, x, ...args) => server(`select public.${fn}($1, $2${args.map((_, i) => `, $${i + 3}`).join("")})`, [x.id, x.secret, ...args]);
+  const view = async (x) => one(server("select public.player_view($1, $2)", [x.id, x.secret]));
+  const charOf = async (x) => (await superPool.query("select c.name from assignments a join characters c on c.id=a.character_id where participant_id=$1", [x.id])).rows[0].name;
+  await host("select public.admin_start_draw($1)", [room]);
+
+  await call("player_ask", p.A, "Sou homem?");
+  const qid = (await view(p.A)).online.question.id;
+  await call("player_answer", p.B, qid, "s");
+  await call("player_answer", p.C, qid, "t");
+
+  const fa = (await view(p.A)).online.feed;
+  assert.equal(fa.length, 1);
+  assert.equal(fa[0].s, 1); assert.equal(fa[0].t, 1); assert.equal(fa[0].answered, 2); assert.equal(fa[0].total, 2);
+  assert.deepEqual(fa[0].who.map((w) => `${w.name}:${w.a}`).sort(), ["B:s", "C:t"]);
+  const fb = (await view(p.B)).online.feed;
+  assert.equal(fb[0].my_answer, "s");
+  assert.equal(fb[0].who, null); assert.equal(fb[0].s, null); assert.equal(fb[0].t, null);
+  assert.equal(fb[0].answered, 2);
+
+  // sem limite: tempo "vencido" não passa a vez
+  await superPool.query("update rooms set turn_started_at = now() - interval '1 hour' where id=$1", [room]);
+  const v = await view(p.B);
+  assert.equal(v.online.turn_ends_at, null);
+  assert.equal((await superPool.query("select turn_participant_id t from rooms where id=$1", [room])).rows[0].t, p.A.id);
+
+  // palpite pendente: quem palpitou não recebe o próprio personagem no feed
+  await call("player_online_pass", p.A);
+  await call("player_guess", p.B, "Alguém");
+  const vb = await view(p.B);
+  assert.ok(!JSON.stringify(vb).includes(`"${await charOf(p.B)}"`), "B recebeu o próprio personagem pelo feed");
+  const g = (await view(p.A)).online.feed.find((x) => x.k === "g");
+  assert.equal(g.character, await charOf(p.B));
+  await assert.rejects(host("select public.admin_set_play_mode($1, 'online', 5)", [room]).then(async () => {
+    const s = (await superPool.query("select turn_seconds from rooms where id=$1", [room])).rows[0].turn_seconds;
+    if (s !== 20) throw new Error("ok-esperado");
+    throw new Error("limitado a 20");
+  }), /limitado a 20/);
 });

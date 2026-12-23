@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 
-export const TURN_OPTIONS = [45, 60, 90, 120, 180];
-export const fmtSecs = (s: number) => (s % 60 ? `${Math.floor(s / 60) ? `${Math.floor(s / 60)}min` : ""}${s % 60}s` : `${s / 60}min`);
+export const TURN_OPTIONS = [45, 60, 90, 120, 180, 0]; // 0 = sem limite
+export const fmtSecs = (s: number) => !s ? "Sem limite" : (s % 60 ? `${Math.floor(s / 60) ? `${Math.floor(s / 60)}min` : ""}${s % 60}s` : `${s / 60}min`);
 
 // Offline (todos juntos, como sempre foi) ou Online (cada um no seu celular, vez com tempo)
 export default function PlayModePicker({ initialMode = "offline", initialSeconds = 90, onChange }: {
@@ -13,7 +13,7 @@ export default function PlayModePicker({ initialMode = "offline", initialSeconds
   const [mode, setMode] = useState(initialMode);
   const [secs, setSecs] = useState(initialSeconds);
   const set = (m: "offline" | "online", s: number) => { setMode(m); setSecs(s); onChange?.(m, s); };
-  const opts = TURN_OPTIONS.includes(secs) ? TURN_OPTIONS : [...TURN_OPTIONS, secs].sort((a, b) => a - b);
+  const opts = TURN_OPTIONS.includes(secs) ? TURN_OPTIONS : [...TURN_OPTIONS.filter(Boolean), secs].sort((a, b) => a - b).concat(0);
   return (
     <div className="stack">
       <span className="muted small-text" style={{ fontWeight: 700 }}>Modo de jogo</span>

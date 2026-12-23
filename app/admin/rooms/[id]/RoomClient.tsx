@@ -126,7 +126,7 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
           <h1>{r.name}</h1>
           <p className="muted">
             <span className={`pill ${r.status}`}>{STATUS_LABEL[r.status]}</span>{" "}
-            <strong>{r.play_mode === "online" ? `🌐 Online · ${r.turn_seconds ?? 90}s por vez` : "🏠 Offline"}</strong> ·{" "}
+            <strong>{r.play_mode === "online" ? `🌐 Online · ${r.turn_seconds === 0 ? "sem limite de tempo" : `${r.turn_seconds ?? 90}s por vez`}` : "🏠 Offline"}</strong> ·{" "}
             {MODE_LABEL[r.category_mode]}
             {r.drawn_category && <> · categoria sorteada: <strong>{r.drawn_category}</strong></>}
             {r.round > 0 && <> · rodada {r.round}</>}

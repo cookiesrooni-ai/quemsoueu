@@ -71,6 +71,7 @@ reforçadas **no servidor**; o navegador nunca recebe a identidade do próprio j
    4. `supabase/migrations/20261222000001_notes_reset.sql` (anotações zeram quando o jogador recebe personagem novo)
    5. `supabase/migrations/20261222000002_scores.sql` (placar da sala)
    6. `supabase/migrations/20261223000001_online_mode.sql` (modo Online)
+   7. `supabase/migrations/20261224000001_online_chat.sql` (modo Online em formato de conversa; só acrescenta)
 
    **Já tem o projeto publicado?** Rode no SQL Editor só os arquivos que ainda não rodou (eles não apagam dados).
 
@@ -162,7 +163,13 @@ ou **🌐 Online** (cada um no seu celular) e o tempo de cada vez (padrão 1min3
   vez acabar). Só quem perguntou vê os percentuais; o histórico "Minhas perguntas" fica salvo.
 - Palpite: o jogo confere (ignora acentos e maiúsculas, aceita só o sobrenome) e os outros confirmam
   **Está certo / Está errado** — vale a maioria (sem votos em 45 s, vale a conferência do jogo).
-  Acerto vai para o placar (3/2/1) e só então o jogador vê quem era. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
+  Acerto vai para o placar (3/2/1) e só então o jogador vê quem era.
+- A tela do Online é uma **conversa**: perguntas e palpites em balões, com a mini foto do personagem de quem
+  perguntou (toque para ampliar). Nas suas perguntas aparece quem respondeu o quê; nas dos outros, só a sua resposta.
+- **📋 Minha ficha**: as suas perguntas respondidas viram pistas (✔ Sou / ✘ Não sou / ? Talvez), corrigíveis com um
+  toque (as correções ficam no aparelho).
+- Tempo da vez pode ser "Sem limite".
+- Checkpoint da versão anterior: branch `checkpoint-antes-chat-online`. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
 
 Se alguém trocar de celular ou perder o acesso: **Novo link** (o aparelho antigo perde o acesso).
 Para tirar alguém: **Revogar** ou **Remover**.
