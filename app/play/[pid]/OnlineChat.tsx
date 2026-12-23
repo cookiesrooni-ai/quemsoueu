@@ -231,20 +231,34 @@ export default function OnlineChat({ data: initial }: { data: PlayerData }) {
         {turn && !myTurn ? <Photo s={turn} size={44} /> : <span className="avatar initials o-me" style={{ width: 44, height: 44 }}>?</span>}
         <div className="who">
           {!turn ? <>Todos acertaram! 🎉<small>aguarde o host começar outra partida</small></>
-            : myTurn ? <>Sua vez, {me.name}<small>{st.action_done ? "aguardando os outros" : "pergunte ou dê um palpite"}</small></>
+            : myTurn ? <>Sua vez, {me.name}<small>{st.action_done ? "aguardando os outros" : "pergunte ou dê um palpite"}{next && next.id !== turn.id && ` · depois: ${next.isMe ? "você" : next.name}`}</small></>
             : <>{turn.name} é <span style={{ color: turn.color }}>{turn.character ?? "?"}</span><small>só {turn.name} não sabe · toque na foto</small></>}
         </div>
         {turn && <Clock st={st} />}
         <button className="o-icon" onClick={() => setBoard(true)} aria-label="Placar">🏆</button>
       </header>
 
-      <div className="o-order">
-        {seats.map((s) => (
-          <span key={s.id} className={`o-dot ${s.id === turn?.id ? "now" : ""}`} style={{ background: s.color }} title={s.name}>
-            {s.isMe ? "?" : s.name.slice(0, 1).toUpperCase()}{s.won && <i>{medal(s.won)}</i>}
-          </span>
-        ))}
-        <span className="o-lbl">{turn ? <>agora: {myTurn ? "você" : turn.name}{next && next.id !== turn.id && <><br />próximo: {next.isMe ? "você" : next.name}</>}</> : "fim da partida"}</span>
+      {/* todos os jogadores, na ordem: foto, nome e personagem (o meu é segredo) */}
+      <div className="o-order" aria-label="Jogadores">
+        {seats.map((s) => {
+          const now = s.id === turn?.id;
+          const inner = (
+            <>
+              <span className="o-pic">
+                {s.isMe ? <span className="avatar initials o-me" style={{ width: 46, height: 46 }}>?</span>
+                  : <Avatar name={s.character ?? s.name} url={s.image_url} size={46} color={s.color} />}
+                {s.won && <i>{medal(s.won)}</i>}
+              </span>
+              <span className="o-nm" style={{ color: s.color }}>{s.isMe ? "Você" : s.name}</span>
+              <span className="o-ch">{s.isMe ? (s.character ?? "segredo") : s.character ?? "—"}</span>
+              {now && <span className="o-vez">VEZ</span>}
+            </>
+          );
+          return s.isMe
+            ? <div key={s.id} className={`o-seat me ${now ? "now" : ""}`}>{inner}</div>
+            : <button key={s.id} className={`o-seat ${now ? "now" : ""}`} style={{ ["--c" as string]: s.color }}
+                onClick={() => setZoom(s)} aria-label={`${s.name} é ${s.character ?? "?"}: ver foto`}>{inner}</button>;
+        })}
       </div>
 
       {!myTurn && ficha(true)}
@@ -253,7 +267,7 @@ export default function OnlineChat({ data: initial }: { data: PlayerData }) {
         <div className="sys">{room.name} · partida online</div>
         {feed.map(bubble)}
         {sending && <div className="b me sending"><small>Você · enviando…</small>{sending}</div>}
-        {!feed.length && !sending && turn && <div className="sys">Vez de {myTurn ? "você" : turn.name}. {myTurn ? "Faça a primeira pergunta!" : "Aguarde a primeira pergunta."}</div>}
+        {!feed.length && !sending && turn && <div className="sys">{myTurn ? "Sua vez. Faça a primeira pergunta!" : `Vez de ${turn.name}. Aguarde a primeira pergunta.`}</div>}
       </div>
 
       {myTurn && ficha(false)}

@@ -474,6 +474,9 @@ try {
   await check("ONLINE (chat): Xavier pergunta; Yara e Zeca respondem; só Xavier vê quem respondeu o quê", async () => {
     await X.page.reload();
     await X.page.getByText("Sua vez, Xavier").waitFor();
+    // antes de qualquer mensagem, já dá para ver o personagem dos outros
+    for (const o of [Y, Z]) await X.page.locator(".o-seat", { hasText: oa[o.id] }).waitFor();
+    await X.page.screenshot({ path: `${SHOTS}/10b-online-inicio.png` });
     await X.page.fill("input[aria-label='Pergunta ou palpite']", "Sou homem?");
     await X.page.getByRole("button", { name: "❓ Perguntar" }).click();
     await X.page.locator(".b.me", { hasText: "Sou homem?" }).waitFor();
@@ -482,6 +485,8 @@ try {
       await P.page.reload();
       await P.page.locator(".o-bar", { hasText: "Sou homem?" }).waitFor();
       await P.page.locator(".o-top", { hasText: oa[X.id] }).waitFor();
+      for (const o of [X, Y, Z].filter((o) => o !== P)) await P.page.locator(".o-seat", { hasText: oa[o.id] }).waitFor();
+      assert.equal(await P.page.locator(".o-seat.me", { hasText: "segredo" }).count(), 1);
       await P.page.getByRole("button", { name: btn }).click();
       await P.page.locator(".b.o", { hasText: "Sou homem?" }).getByText(chip).waitFor();
       assert.equal(await P.page.locator(".who2").count(), 0, "outro jogador viu quem respondeu o quê");
