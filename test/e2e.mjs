@@ -435,6 +435,99 @@ try {
     assert.equal(r.status, 403);
   });
 
+  // ------------------------------------------------------------------ modo ONLINE
+  await check("ONLINE: host cria sala online (45s por vez) e o sorteio começa", async () => {
+    await hp.goto(`${APP}/admin`);
+    await hp.fill("input[name=name]", "Online de Teste");
+    await hp.locator(".mode-card", { hasText: "Online" }).click();
+    await hp.selectOption("select[name=turn_seconds]", "45");
+    await hp.screenshot({ path: `${SHOTS}/09-criar-online.png` });
+    await hp.click("button:has-text('Criar sala')");
+    await hp.waitForURL(/\/admin\/rooms\//);
+    await hp.getByText("🌐 Online · 45s por vez").waitFor();
+  });
+  const onlineUrl = hp.url();
+  for (const n of ["Xavier", "Yara", "Zeca"]) {
+    await hp.fill("input[placeholder='Nome do participante']", n);
+    await hp.click("button:has-text('Adicionar')");
+    await hp.locator(".people strong", { hasText: n }).waitFor();
+  }
+  const on = {};
+  for (const [i, n] of ["Xavier", "Yara", "Zeca"].entries()) {
+    await hp.locator(".people li").nth(i).getByRole("button", { name: "Copiar link" }).click();
+    const link = await hp.evaluate(() => navigator.clipboard.readText());
+    const R = await recordingContext();
+    const p = await R.ctx.newPage();
+    await p.goto(link);
+    await p.click("button:has-text('Entrar no jogo')");
+    await p.waitForURL(/\/play\//);
+    on[n] = { ...R, page: p, id: p.url().split("/play/")[1] };
+  }
+  await hp.goto(onlineUrl);
+  await hp.getByRole("button", { name: /Iniciar sorteio/ }).click();
+  await hp.getByText("Sorteio realizado").waitFor();
+  const oa = Object.fromEntries((await db.query(
+    "select a.participant_id, c.name from assignments a join characters c on c.id=a.character_id where a.participant_id = any($1)",
+    [Object.values(on).map((x) => x.id)])).rows.map((r) => [r.participant_id, r.name]));
+  const X = on.Xavier, Y = on.Yara, Z = on.Zeca;
+
+  await check("ONLINE: Xavier pergunta; Yara e Zeca respondem; só Xavier vê os percentuais", async () => {
+    await X.page.reload();
+    await X.page.getByText("É a sua vez, Xavier!").waitFor();
+    await X.page.getByRole("button", { name: /Fazer pergunta/ }).click();
+    await X.page.fill("input[aria-label='Sua pergunta']", "Sou homem?");
+    await X.page.getByRole("button", { name: "Perguntar" }).click();
+    await X.page.locator(".qbox h4", { hasText: "Sou homem?" }).waitFor();
+    // depois de perguntar, não dá mais para palpitar nesta vez
+    assert.ok(await X.page.getByRole("button", { name: /Dar palpite/ }).isDisabled());
+    for (const [P, btn] of [[Y, "✔ Sim"], [Z, "✘ Não"]]) {
+      await P.page.reload();
+      await P.page.getByText("“Sou homem?”").waitFor();
+      await P.page.locator(".spotlight .spot-character", { hasText: oa[X.id] }).waitFor();
+      await P.page.getByRole("button", { name: btn }).click();
+      await P.page.getByText(/Sua resposta:/).waitFor();
+      assert.equal(await P.page.locator(".bar").count(), 0, "outro jogador viu percentuais");
+    }
+    await Y.page.screenshot({ path: `${SHOTS}/10-online-responde.png`, fullPage: true });
+    await X.page.getByText("2 de 2 responderam").waitFor({ timeout: 10000 });
+    await X.page.locator(".bar", { hasText: "Sim" }).getByText("50%").waitFor();
+    await X.page.screenshot({ path: `${SHOTS}/11-online-minha-vez.png`, fullPage: true });
+    assert.ok(!contains(await X.page.content(), oa[X.id]));
+  });
+
+  await check("ONLINE: Xavier passa a vez; Yara dá palpite certo, a turma confirma e vai para o placar", async () => {
+    await X.page.getByRole("button", { name: /Passar a vez/ }).click();
+    await Y.page.getByText("É a sua vez, Yara!").waitFor({ timeout: 10000 });
+    await Y.page.getByRole("button", { name: /Dar palpite/ }).click();
+    const guess = oa[Y.id].split(" ").pop().toUpperCase(); // só o sobrenome, em maiúsculas
+    await Y.page.fill("input[aria-label='Seu palpite']", guess);
+    await Y.page.getByRole("button", { name: "Enviar palpite" }).click();
+    await Y.page.getByText(/estão conferindo/).waitFor();
+    // antes de confirmado, Yara não pode receber o próprio personagem nem a conferência
+    assert.ok(!contains(await Y.page.content(), oa[Y.id]), "Yara viu o próprio personagem antes da conferência");
+    assert.ok(!contains(Y.all(), oa[Y.id]), "Yara recebeu o próprio personagem antes da conferência");
+    for (const P of [X, Z]) {
+      await P.page.reload();
+      await P.page.getByText("✔ O jogo conferiu: CERTO").waitFor();
+    }
+    await Z.page.screenshot({ path: `${SHOTS}/12-online-confere.png`, fullPage: true });
+    for (const P of [X, Z]) await P.page.getByRole("button", { name: /Está certo/ }).click();
+    await Y.page.getByText(`você era ${oa[Y.id]}`).first().waitFor({ timeout: 10000 });
+    await Y.page.screenshot({ path: `${SHOTS}/13-online-acertou.png`, fullPage: true });
+    const w = (await db.query("select points from room_wins where participant_id=$1", [Y.id])).rows[0];
+    assert.equal(w.points, 3);
+  });
+
+  await check("ONLINE: tempo esgotado passa a vez sozinho (e pula quem já acertou)", async () => {
+    await Z.page.getByText("É a sua vez, Zeca!").waitFor({ timeout: 10000 });
+    assert.ok(!contains(await Z.page.content(), oa[Z.id]));
+    await db.query("update rooms set turn_started_at = now() - interval '46 seconds' where play_mode='online'");
+    await X.page.getByText("É a sua vez, Xavier!").waitFor({ timeout: 10000 });
+    await X.page.getByText("📝 Minhas perguntas").waitFor();
+    await X.page.locator(".hist").getByText("Sou homem?").waitFor();
+    for (const P of [X, Z]) assert.ok(!contains(P.all(), oa[P.id]), "jogador online recebeu o próprio personagem");
+  });
+
   // ------------------------------------------------------------------ ciclo
   await check("regenerar link derruba o aparelho antigo", async () => {
     await hp.goto(roomUrl);

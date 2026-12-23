@@ -4,16 +4,18 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Avatar from "@/components/Avatar";
 import Notes, { useNotes } from "./Notes";
+import { AnswerBox, GuessCard, History, MyTurn, Timer, type OnlineState } from "./Online";
 
 export type PlayerData = {
   me: { id: string; name: string; position: number; drawn_at?: string | null;
         won_place?: number | null; revealed?: string | null };
   room: { name: string; status: "lobby" | "playing" | "finished"; round: number; category: string | null;
-          turn_participant_id: string | null };
+          turn_participant_id: string | null; play_mode?: "offline" | "online"; turn_seconds?: number };
   others: { id: string; name: string; position: number; character: string | null; image_url: string | null; won_place?: number | null }[];
   scores: { id: string; name: string; total: number; round_points: number | null }[];
   games: number;
   last_win: { participant_id: string; name: string; place: number; points: number; character: string | null; at: string } | null;
+  online?: OnlineState | null;
 };
 
 const MEDAL = ["🥇", "🥈", "🥉"];
@@ -29,13 +31,15 @@ export default function PlayView({ data }: { data: PlayerData }) {
   const [updatedAt, setUpdatedAt] = useState(() => new Date());
   const refresh = () => start(() => { router.refresh(); setUpdatedAt(new Date()); });
 
-  // atualiza sozinho (novo sorteio, vez de outra pessoa…)
+  // atualiza sozinho (novo sorteio, vez de outra pessoa…); no modo online, mais rápido
+  const isOnline = data.room.play_mode === "online";
   useEffect(() => {
     if (data.room.status === "finished") return;
-    const t = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 4000);
+    const ms = isOnline && data.room.status === "playing" ? 2000 : 4000;
+    const t = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, ms);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.room.status]);
+  }, [data.room.status, isOnline]);
 
   const { room, me, others } = data;
   const playing = room.status === "playing";
@@ -67,7 +71,9 @@ export default function PlayView({ data }: { data: PlayerData }) {
     setLocalTurn(id);
     try { localStorage.setItem(storeKey, JSON.stringify({ server: serverTurn, local: id })); } catch {}
   }
-  const turnIdx = playing ? seats.findIndex((s) => s.id === (localTurn ?? serverTurn)) : -1;
+  // ONLINE: a vez é única para todos e controlada pelo servidor (tempo, "Passar a vez")
+  const st = isOnline && playing ? data.online ?? null : null;
+  const turnIdx = playing ? seats.findIndex((s) => s.id === (isOnline ? serverTurn : localTurn ?? serverTurn)) : -1;
   const turn = turnIdx >= 0 ? seats[turnIdx] : null;
   const myTurn = turn?.isMe ?? false;
   // anotações recomeçam quando ESTE jogador recebe um personagem novo
@@ -82,6 +88,7 @@ export default function PlayView({ data }: { data: PlayerData }) {
   const notes = useNotes(me.id, me.drawn_at ? `${room.round}_${me.drawn_at}` : String(room.round));
   const [showNotes, setShowNotes] = useState(false);
   const step = (d: 1 | -1) => turnIdx >= 0 && goTo(seats[(turnIdx + d + seats.length) % seats.length].id);
+  const canPick = playing && !isOnline;
 
   return (
     <main className="play">
@@ -90,7 +97,7 @@ export default function PlayView({ data }: { data: PlayerData }) {
         <h1>{room.name}</h1>
         <p className="muted">
           {room.status === "lobby" && "Aguardando o host iniciar o sorteio…"}
-          {playing && <>Partida em andamento{room.category && <> · {room.category}</>}</>}
+          {playing && <>Partida {isOnline ? "online " : ""}em andamento{room.category && <> · {room.category}</>}</>}
           {room.status === "finished" && "Partida encerrada"}
         </p>
       </header>
@@ -110,7 +117,48 @@ export default function PlayView({ data }: { data: PlayerData }) {
         </section>
       )}
 
-      {turn && (
+      {st && st.guess && <GuessCard pid={me.id} st={st} meId={me.id} onDone={refresh} />}
+
+      {st && turn && (
+        <section key={turn.id} className={`spotlight online ${myTurn ? "mine" : ""}`} style={{ ["--c" as string]: turn.color }} aria-live="polite">
+          {myTurn ? (
+            <>
+              <Timer st={st} />
+              <p className="spot-label">É a sua vez, {me.name}!</p>
+              <MyTurn key={st.turn_started_at} pid={me.id} st={st} onDone={refresh} />
+            </>
+          ) : (
+            <>
+              <div className="row between" style={{ width: "100%" }}>
+                <p className="spot-label" style={{ margin: 0 }}>Vez de {turn.name}</p>
+                <Timer st={st} />
+              </div>
+              <Avatar name={turn.character ?? turn.name} url={turn.image_url} size={132} color={turn.color} />
+              <p className="spot-character">{turn.character ?? "sem personagem"}</p>
+              <span className="mini">é o personagem de {turn.name} (só {turn.name} não sabe)</span>
+              <AnswerBox key={st.question?.id ?? "none"} pid={me.id} st={st} askerName={turn.name} onDone={refresh} />
+            </>
+          )}
+        </section>
+      )}
+
+      {st && !turn && (
+        <section className="spotlight online"><p className="spot-label">Todos já acertaram! 🎉</p>
+          <p className="muted">Aguarde o host começar uma nova partida.</p></section>
+      )}
+
+      {st && (
+        <section className="notes-box">
+          {myTurn ? <><h3 style={{ margin: ".2rem 0" }}>📝 Minhas perguntas</h3><History st={st} /></> : <>
+            <button className="btn notes-toggle" onClick={() => setShowNotes((v) => !v)} aria-expanded={showNotes}>
+              📝 Minhas perguntas ({st.history.length}) {showNotes ? "▲" : "▼"}
+            </button>
+            {showNotes && <History st={st} />}
+          </>}
+        </section>
+      )}
+
+      {!st && turn && (
         <section key={turn.id} className={`spotlight ${myTurn ? "mine" : ""}`} style={{ ["--c" as string]: turn.color }} aria-live="polite">
           <div className="spot-number">{turnIdx + 1}</div>
           <p className="spot-label">{myTurn ? "É a sua vez!" : "Vez de"}</p>
@@ -126,7 +174,7 @@ export default function PlayView({ data }: { data: PlayerData }) {
         </section>
       )}
 
-      {playing && !myTurn && (
+      {playing && !isOnline && !myTurn && (
         <section className="notes-box">
           <button className="btn notes-toggle" onClick={() => setShowNotes((v) => !v)} aria-expanded={showNotes}>
             📝 Minhas perguntas ({notes.data.qs.length}) {showNotes ? "▲" : "▼"}
@@ -135,7 +183,7 @@ export default function PlayView({ data }: { data: PlayerData }) {
         </section>
       )}
 
-      {!turn && (
+      {!turn && !st && (
         <section className="me-card">
           <div className="mystery-card">?</div>
           <div>
@@ -164,15 +212,15 @@ export default function PlayView({ data }: { data: PlayerData }) {
       )}
 
       <div className="row between">
-        <h3>{room.status === "lobby" ? "Jogadores (ordem)" : "Ordem dos jogadores"}{playing && <small className="muted small-text"> · toque num cartão para destacar</small>}</h3>
+        <h3>{room.status === "lobby" ? "Jogadores (ordem)" : "Ordem dos jogadores"}{canPick && <small className="muted small-text"> · toque num cartão para destacar</small>}</h3>
         <button className="btn small" onClick={refresh} disabled={pending}>{pending ? "Atualizando…" : "↻ Atualizar"}</button>
       </div>
 
       <ol className="cards">
         {seats.map((s, i) => (
-          <li key={s.id} className={`player-card ${s.isMe ? "me" : ""} ${turn?.id === s.id ? "turn" : ""} ${playing ? "clickable" : ""}`}
-            style={{ ["--c" as string]: s.color }} onClick={playing ? () => goTo(s.id) : undefined}
-            title={playing ? "Tocar para destacar a vez deste jogador" : undefined}>
+          <li key={s.id} className={`player-card ${s.isMe ? "me" : ""} ${turn?.id === s.id ? "turn" : ""} ${canPick ? "clickable" : ""}`}
+            style={{ ["--c" as string]: s.color }} onClick={canPick ? () => goTo(s.id) : undefined}
+            title={canPick ? "Tocar para destacar a vez deste jogador" : undefined}>
             <span className="order">{i + 1}</span>
             {s.won && <span className="medal" title="Acertou">{medal(s.won)}</span>}
             {room.status !== "lobby" && (s.isMe

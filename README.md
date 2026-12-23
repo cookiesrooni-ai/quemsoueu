@@ -70,6 +70,7 @@ reforçadas **no servidor**; o navegador nunca recebe a identidade do próprio j
    3. `supabase/migrations/20261208000001_turns_redraw_photos.sql` (ordem/vez, re-sorteio parcial, fotos)
    4. `supabase/migrations/20261222000001_notes_reset.sql` (anotações zeram quando o jogador recebe personagem novo)
    5. `supabase/migrations/20261222000002_scores.sql` (placar da sala)
+   6. `supabase/migrations/20261223000001_online_mode.sql` (modo Online)
 
    **Já tem o projeto publicado?** Rode no SQL Editor só os arquivos que ainda não rodou (eles não apagam dados).
 
@@ -147,7 +148,21 @@ npm run dev
    (1º a acertar = 3 pontos, 2º = 2, demais = 1; **desfazer** corrige engano). Todos veem o aviso, as medalhas e o
    **Placar da sala**, que soma todas as partidas. Só quem acertou passa a ver o próprio personagem ("você era…").
    **↺ Nova partida** sorteia personagens novos para todos mantendo o placar; **Zerar placar** recomeça a contagem.
-8. **Encerrar partida** ao final. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
+8. **Encerrar partida** ao final.
+
+### Modo Online
+
+Ao criar a sala (ou na Configuração, antes do sorteio) o host escolhe **🏠 Offline** (todos juntos, como acima)
+ou **🌐 Online** (cada um no seu celular) e o tempo de cada vez (padrão 1min30).
+
+- A vez é a mesma para todos e controlada pelo servidor: passa quando o jogador toca **Passar a vez** ou quando
+  o tempo acaba. Quem já acertou é pulado.
+- Na sua vez, o jogador escolhe **uma** ação: **❓ Fazer pergunta** ou **💡 Dar palpite**.
+- Pergunta: os outros veem o personagem de quem pergunta e respondem **Sim / Não / Talvez** (podem trocar até a
+  vez acabar). Só quem perguntou vê os percentuais; o histórico "Minhas perguntas" fica salvo.
+- Palpite: o jogo confere (ignora acentos e maiúsculas, aceita só o sobrenome) e os outros confirmam
+  **Está certo / Está errado** — vale a maioria (sem votos em 45 s, vale a conferência do jogo).
+  Acerto vai para o placar (3/2/1) e só então o jogador vê quem era. **Reiniciar** permite jogar outra rodada com as mesmas pessoas.
 
 Se alguém trocar de celular ou perder o acesso: **Novo link** (o aparelho antigo perde o acesso).
 Para tirar alguém: **Revogar** ou **Remover**.

@@ -465,3 +465,124 @@ test("placar: 3/2/1 pontos, desfazer renumera, soma entre partidas e só revela 
   await host("select public.admin_reset_scores($1)", [room]);
   assert.ok((await view(p.A)).scores.every((x) => x.total === 0));
 });
+
+test("online: conferência do palpite (acentos, sobrenome, frase)", async () => {
+  const m = async (g, n) => (await superPool.query("select public.guess_matches($1, $2) r", [g, n])).rows[0].r;
+  assert.equal(await m("messi", "Lionel Messi"), true);
+  assert.equal(await m("Sou o Lionel Messi", "Lionel Messi"), true);
+  assert.equal(await m("PELE", "Pelé"), true);
+  assert.equal(await m("harry potter", "Harry Potter"), true);
+  assert.equal(await m("Joey", "Joey (Friends)"), true);
+  assert.equal(await m("Mess", "Lionel Messi"), false);
+  assert.equal(await m("Cristiano Ronaldo", "Lionel Messi"), false);
+  assert.equal(await m("Lionel Richie", "Lionel Messi"), false);
+});
+
+test("online: vez, pergunta (só quem pergunta vê o resultado), palpite com maioria e tempo", async () => {
+  const cat = await one(host("select (public.admin_save_category(null, 'Online', true, null))->>'id'"));
+  await host("select public.admin_import_characters($1, $2)", [cat, ["Lionel Messi", "Harry Potter", "Anitta", "Ayrton Senna"]]);
+  const room = await one(host("select (public.admin_create_room('On', 'selected', $1, 10))->>'id'", [[cat]]));
+  await host("select public.admin_set_play_mode($1, 'online', 30)", [room]);
+  const p = {};
+  for (const n of ["A", "B", "C"]) {
+    const r = await one(host("select public.admin_add_participant($1, $2)", [room, n]));
+    const c = await one(server("select public.player_claim($1)", [r.link_token]));
+    p[n] = { id: r.id, secret: c.session_secret };
+  }
+  const call = (fn, x, ...args) => server(`select public.${fn}($1, $2${args.map((_, i) => `, $${i + 3}`).join("")})`, [x.id, x.secret, ...args]);
+  const view = async (x) => one(server("select public.player_view($1, $2)", [x.id, x.secret]));
+  const charOf = async (x) => (await superPool.query("select c.name from assignments a join characters c on c.id=a.character_id where participant_id=$1", [x.id])).rows[0].name;
+  const turn = async () => (await superPool.query("select turn_participant_id t from rooms where id=$1", [room])).rows[0].t;
+
+  // ninguém de fora chama as ações
+  await assert.rejects(as("anon", null, "select public.player_ask($1, $2, 'x')", [p.A.id, p.A.secret]), /permission denied/);
+  await assert.rejects(host("select public.player_ask($1, $2, 'x')", [p.A.id, p.A.secret]), /permission denied/);
+
+  await host("select public.admin_start_draw($1)", [room]);
+  assert.equal(await turn(), p.A.id);
+  await assert.rejects(host("select public.admin_set_play_mode($1, 'offline', 30)", [room]), /reinicie/);
+
+  await assert.rejects(call("player_ask", p.B, "Sou homem?"), /Não é a sua vez/);
+  await call("player_ask", p.A, "Sou homem?");
+  await assert.rejects(call("player_ask", p.A, "De novo?"), /já fez/);
+  await assert.rejects(call("player_guess", p.A, "Anitta"), /já fez/);
+  const qid = (await view(p.A)).online.question.id;
+  await call("player_answer", p.B, qid, "s");
+  await call("player_answer", p.C, qid, "n");
+  await call("player_answer", p.C, qid, "t"); // troca a resposta
+  await assert.rejects(call("player_answer", p.A, qid, "s"), /própria pergunta/);
+
+  const va = await view(p.A);
+  assert.deepEqual(va.online.question.results, { s: 1, n: 0, t: 1, answered: 2, total: 2 });
+  assert.equal(va.online.history.length, 1);
+  const vb = await view(p.B);
+  assert.equal(vb.online.question.results, null, "B viu o resultado da pergunta de A");
+  assert.equal(vb.online.question.my_answer, "s");
+  assert.ok(!JSON.stringify(vb.online).includes('"t"'), "B viu a resposta de C");
+  assert.ok(!JSON.stringify(va).includes(`"${await charOf(p.A)}"`), "A viu o próprio personagem");
+
+  // passa a vez: pergunta antiga fica fechada
+  await assert.rejects(call("player_online_pass", p.B), /Não é a sua vez/);
+  await call("player_online_pass", p.A);
+  assert.equal(await turn(), p.B.id);
+  await assert.rejects(call("player_answer", p.C, qid, "s"), /encerrada/);
+
+  // palpite ERRADO de B: a maioria dos outros (2) decide
+  await call("player_guess", p.B, "Zé Ninguém");
+  let gB = (await view(p.B)).online.guess;
+  assert.equal(gB.status, "pending");
+  assert.equal(gB.auto_correct, null, "quem palpitou não pode ver a conferência antes do fim");
+  assert.equal(gB.character, null, "quem palpitou não pode ver o próprio personagem");
+  const gA = (await view(p.A)).online.guess;
+  assert.equal(gA.auto_correct, false);
+  assert.equal(gA.character, await charOf(p.B));
+  await assert.rejects(call("player_vote_guess", p.B, gA.id, true), /próprio palpite/);
+  await assert.rejects(call("player_online_pass", p.B), /Aguarde/);
+  await call("player_vote_guess", p.A, gA.id, false);
+  await call("player_vote_guess", p.C, gA.id, false);
+  gB = (await view(p.B)).online.guess;
+  assert.equal(gB.status, "wrong");
+  assert.equal(gB.character, null);
+  assert.ok(!JSON.stringify(await view(p.B)).includes(`"${await charOf(p.B)}"`));
+  await call("player_online_pass", p.B);
+  assert.equal(await turn(), p.C.id);
+
+  // palpite CERTO de C (só o sobrenome / primeiro nome), maioria confirma -> placar e vez segue
+  const cName = await charOf(p.C);
+  await call("player_guess", p.C, cName.split(" ").pop());
+  const gid = (await view(p.A)).online.guess.id;
+  assert.equal((await view(p.A)).online.guess.auto_correct, true);
+  assert.equal((await view(p.C)).online.guess.character, null);
+  await call("player_vote_guess", p.A, gid, true);
+  await call("player_vote_guess", p.B, gid, true);
+  const vc = await view(p.C);
+  assert.equal(vc.online.guess.status, "correct");
+  assert.equal(vc.online.guess.character, cName);
+  assert.equal(vc.me.revealed, cName);
+  assert.equal((await superPool.query("select points from room_wins where participant_id=$1", [p.C.id])).rows[0].points, 3);
+  assert.equal(await turn(), p.A.id, "vez deveria seguir depois do acerto");
+
+  // tempo esgotado: a leitura de qualquer jogador passa a vez; quem já acertou (C) é pulado
+  await superPool.query("update rooms set turn_started_at = now() - interval '31 seconds' where id=$1", [room]);
+  await view(p.B);
+  assert.equal(await turn(), p.B.id);
+  await superPool.query("update rooms set turn_started_at = now() - interval '31 seconds' where id=$1", [room]);
+  await view(p.B);
+  assert.equal(await turn(), p.A.id, "C já acertou e deve ser pulado");
+
+  // palpite sem votos por 45 s: vale a conferência do jogo
+  await call("player_guess", p.A, "Qualquer Um");
+  await superPool.query("update online_guesses set created_at = now() - interval '50 seconds' where participant_id=$1", [p.A.id]);
+  assert.equal((await view(p.B)).online.guess.status, "wrong");
+
+  // sala offline não aceita ações online
+  const off = await one(host("select (public.admin_create_room('Off', 'selected', $1, 10))->>'id'", [[cat]]));
+  const o1 = await one(host("select public.admin_add_participant($1, 'O1')", [off]));
+  const oc = await one(server("select public.player_claim($1)", [o1.link_token]));
+  await host("select public.admin_add_participant($1, 'O2')", [off]);
+  await host("select public.admin_start_draw($1)", [off]);
+  await assert.rejects(server("select public.player_ask($1, $2, 'x')", [o1.id, oc.session_secret]), /online não está/);
+  const ov = await one(server("select public.player_view($1, $2)", [o1.id, oc.session_secret]));
+  assert.equal(ov.online, null);
+  assert.equal(ov.room.play_mode, "offline");
+});

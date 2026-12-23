@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireHostPage } from "@/lib/auth";
 import { createRoomAction } from "./actions";
 import CategoryModePicker from "./CategoryModePicker";
+import PlayModePicker from "./PlayModePicker";
 import { STATUS_LABEL } from "@/lib/labels";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +28,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
             <span>Nome da partida</span>
             <input name="name" placeholder="Ex.: Sexta em família" maxLength={80} required />
           </label>
+          <PlayModePicker />
           <label className="field">
             <span>Máximo de participantes</span>
             <input name="max" type="number" min={2} max={100} defaultValue={12} required />

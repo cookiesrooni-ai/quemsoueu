@@ -70,6 +70,7 @@ export default async function PlayPage({ params }: { params: Promise<{ pid: stri
     scores: raw.scores ?? [],
     games: raw.games ?? 0,
     last_win: raw.last_win ?? null,
+    online: raw.online ?? null,
   };
   return <PlayView data={data} />;
 }

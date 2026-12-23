@@ -16,6 +16,7 @@ const ALLOWED = new Set([
   "admin_start_draw", "admin_end_room", "admin_restart_room",
   "admin_redraw", "admin_next_turn", "admin_set_turn", "admin_reorder_participants",
   "admin_set_character_image", "admin_mark_win", "admin_undo_win", "admin_reset_scores",
+  "admin_set_play_mode",
 ]);
 
 export async function adminRpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<ActionResult<T>> {
@@ -39,6 +40,11 @@ export async function createRoomAction(formData: FormData) {
     p_name: name, p_mode: mode, p_categories: cats.length ? cats : null, p_max: max,
   });
   if (!r.ok) redirect(`/admin?erro=${encodeURIComponent(r.error)}`);
+  const playMode = formData.get("play_mode") === "online" ? "online" : "offline";
+  if (playMode === "online") {
+    const m = await adminRpc("admin_set_play_mode", { p_room: r.data.id, p_mode: playMode, p_turn_seconds: Number(formData.get("turn_seconds") ?? 90) });
+    if (!m.ok) redirect(`/admin/rooms/${r.data.id}`);
+  }
   redirect(`/admin/rooms/${r.data.id}`);
 }
 

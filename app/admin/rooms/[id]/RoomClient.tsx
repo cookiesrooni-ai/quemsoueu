@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { adminRpc } from "@/app/admin/actions";
+import PlayModePicker from "@/app/admin/PlayModePicker";
 import CategoryModePicker from "@/app/admin/CategoryModePicker";
 import { MODE_LABEL, STATUS_LABEL } from "@/lib/labels";
 
@@ -13,7 +14,7 @@ type Participant = {
 export type RoomData = {
   room: { id: string; name: string; status: "lobby" | "playing" | "finished"; category_mode: string;
           max_participants: number; round: number; drawn_category: string | null;
-          turn_participant_id: string | null };
+          turn_participant_id: string | null; play_mode?: "offline" | "online"; turn_seconds?: number };
   category_ids: string[];
   pool: { pool: number; mode: string };
   participants: Participant[];
@@ -36,7 +37,8 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
   const [newName, setNewName] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
   const [edit, setEdit] = useState({ name: initial.room.name, max: initial.room.max_participants,
-    mode: initial.room.category_mode, cats: initial.category_ids });
+    mode: initial.room.category_mode, cats: initial.category_ids,
+    play: (initial.room.play_mode ?? "offline") as "offline" | "online", secs: initial.room.turn_seconds ?? 90 });
   const [search, setSearch] = useState("");
   const [results, setResults] = useState<{ id: string; name: string; category_name: string }[]>([]);
   const roomId = initial.room.id;
@@ -124,6 +126,7 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
           <h1>{r.name}</h1>
           <p className="muted">
             <span className={`pill ${r.status}`}>{STATUS_LABEL[r.status]}</span>{" "}
+            <strong>{r.play_mode === "online" ? `🌐 Online · ${r.turn_seconds ?? 90}s por vez` : "🏠 Offline"}</strong> ·{" "}
             {MODE_LABEL[r.category_mode]}
             {r.drawn_category && <> · categoria sorteada: <strong>{r.drawn_category}</strong></>}
             {r.round > 0 && <> · rodada {r.round}</>}
@@ -285,6 +288,7 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
             e.preventDefault();
             await run("admin_update_room", { p_room: roomId, p_name: edit.name, p_mode: edit.mode,
               p_categories: edit.mode === "selected" ? edit.cats : null, p_max: edit.max }, "Configuração salva.");
+            await run("admin_set_play_mode", { p_room: roomId, p_mode: edit.play, p_turn_seconds: edit.secs }, "Configuração salva.");
             router.refresh();
           }}>
             <fieldset disabled={!lobby} className="stack plain">
@@ -294,6 +298,7 @@ export default function RoomClient({ initial, categories }: { initial: RoomData;
               <label className="field"><span>Máximo de participantes</span>
                 <input type="number" min={2} max={100} value={edit.max} onChange={(e) => setEdit({ ...edit, max: Number(e.target.value) })} />
               </label>
+              <PlayModePicker initialMode={edit.play} initialSeconds={edit.secs} onChange={(play, secs) => setEdit((s) => ({ ...s, play, secs }))} />
               <CategoryModePicker categories={categories} initialMode={edit.mode} initialSelected={edit.cats}
                 onChange={(mode, cats) => setEdit((s) => ({ ...s, mode, cats }))} />
               <button className="btn primary" disabled={busy}>Salvar configuração</button>
